@@ -1,2 +1,132 @@
 # gagoo
-Local Ollama agent: on-device chat, optional search over other git repos you allow, plus opt-in web search and MCP tools.
+
+A small Python agent that runs an open-weight language model on your own machine via Ollama. Prompts stay local unless you turn on a network tool. You can point it at other git checkouts on the same computer (for example `datastuff`) and it will search and read **tracked** files there without copying those trees into this repository. Web search and MCP servers are opt-in. Bank statements, secrets, and other gitignored paths in those checkouts are not indexed.
+
+This is not an air-gapped box. The model runs on this Mac; you choose when anything leaves.
+
+## What is indexed
+
+`roots.json` lists git checkouts on this machine. Indexing runs `git ls-files` **inside each root**, so that repo’s `.gitignore` still applies.
+
+- **In:** markdown, Python, Cursor rules (`.mdc`), toml/yaml, `requirements.txt`
+- **Out:** gitignored paths (including `statements/`), binaries, and large dumps such as CSV
+
+The embedding index lives in `.index/` (gitignored). It is not a second copy of those projects.
+
+Cursor’s Google Workspace / browser MCP servers live inside Cursor. This agent does not inherit them. Attach your own stdio MCP servers in `mcp.json` if you want MCP tools here.
+
+## Install
+
+Python 3.9+ (system Python 3.9 on this Mac is enough). Ollama is a separate install.
+
+```bash
+# =============================================================================
+# COMMAND GLOSSARY — tools used in this script
+# -----
+# brew  Homebrew package manager. Here: installs the Ollama CLI/app.
+# ollama  Local LLM runtime. Here: starts the server and pulls model weights.
+# python3  Python interpreter. Here: creates a venv and runs pip.
+# venv  Stdlib virtualenv module. Here: isolates gagoo packages in `.venv`.
+# pip  Python package installer. Here: reads requirements-dev.txt.
+# =============================================================================
+
+# --- 1. Ollama (once per machine) ---
+# Review the Homebrew formula if you like, then install.
+brew install ollama
+# Starts a local HTTP server at 127.0.0.1:11434. Does not send your chats out.
+ollama serve
+
+# Fast start (~8B, good tool calling). Quality bump on 32 GB unified memory: qwen2.5:14b
+ollama pull qwen2.5:7b
+# Local embeddings for repo search
+ollama pull nomic-embed-text
+
+# --- 2. Python deps (`.venv` is gitignored) ---
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r requirements-dev.txt
+```
+
+Optional later: `ollama pull qwen2.5:14b` and `python3 chat.py --model qwen2.5:14b`.
+
+## Configure other repos
+
+```bash
+# cp copies the example allowlist. Edit paths to git checkouts on this Mac.
+cp roots.example.json roots.json
+```
+
+`roots.json` is gitignored. The example points at `/Users/rileyegan/src/GitHub/datastuff`.
+
+## Index and chat
+
+```bash
+# =============================================================================
+# COMMAND GLOSSARY
+# -----
+# python3  Runs gagoo scripts from this repo root.
+# =============================================================================
+
+# Build/refresh .index/ from tracked files in roots.json (needs nomic-embed-text)
+python3 index-repo.py
+
+# Full-screen terminal UI (transcript + boxed prompt, like Claude Code).
+# Falls back to a gagoo> line prompt if stdin is not a TTY.
+python3 chat.py
+
+# Same UI, but enable web search (query text leaves the machine)
+python3 chat.py --web
+
+# Line-oriented prompt instead of the full-screen UI
+python3 chat.py --plain
+
+# Stdio MCP servers from mcp.json (not Cursor in-app MCPs)
+cp mcp.example.json mcp.json
+python3 chat.py --mcp
+```
+
+In the UI or the REPL: `/help` lists commands, `/quit` exits, `/web on` and `/web off` toggle web search for that session. `ctrl+c` also quits the UI.
+
+## Tests
+
+Default tests do **not** need Ollama or the network.
+
+```bash
+# =============================================================================
+# COMMAND GLOSSARY
+# -----
+# python3  Interpreter. Here: runs pytest.
+# pytest  Test runner. -m ollama selects live tests only.
+# =============================================================================
+
+python3 -m pytest -m "not ollama"
+# Live round-trip (skips if ollama or the model is missing)
+python3 -m pytest -m ollama
+```
+
+### Manual smoke (after Ollama is installed)
+
+1. `python3 chat.py` — terminal UI opens; model replies, no web/MCP. (`--plain` if you want the line prompt.)
+2. Copy `roots.example.json` to `roots.json` pointing at datastuff; `python3 index-repo.py`; ask about `run-pipeline.py`.
+3. A question about bank CSVs should not be answered from those files (they are not indexed).
+4. `python3 chat.py --web` once, then a session without `--web`.
+
+## Privacy
+
+- Inference and the repo index stay on this machine.
+- `statements/` and other gitignored paths are not indexed.
+- This repo does not vendor copies of other checkouts.
+- `--web` and `--mcp`: query/tool arguments can leave the machine.
+- Do not commit `.index/`, `roots.json`, `mcp.json`, or model weights.
+
+## Layout
+
+| Path | Role |
+| --- | --- |
+| `chat.py` | Entry point: terminal UI (default) or `--plain` REPL |
+| `tui.py` | Full-screen Textual UI |
+| `session.py` | Shared slash commands and chat turn |
+| `index-repo.py` | Build `.index/` |
+| `roots.example.json` | Sample allowlist |
+| `mcp.example.json` | Sample MCP config (empty servers) |
+| `tests/` | pytest, including a fixture mini-repo |

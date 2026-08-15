@@ -1,0 +1,5 @@
+# Runtime deps. Inference talks to Ollama over HTTP (stdlib urllib).
+# ddgs: DuckDuckGo search used only when you pass --web.
+# textual: full-screen terminal UI (Claude Code-style). --plain skips it.
+ddgs>=9.0.0
+textual>=8.0,<9
