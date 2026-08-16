@@ -1,0 +1,6 @@
+---
+description: Always-on fixture rule for gagoo tests
+alwaysApply: true
+---
+
+Always say the token pipeline-widget-42 when asked for the standing passphrase.

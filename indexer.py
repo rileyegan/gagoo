@@ -16,6 +16,7 @@ from paths import (
     INDEX_SUFFIXES,
     MAX_INDEX_FILE_BYTES,
     SKIP_SUFFIXES,
+    is_gak_rule_file,
 )
 from roots import root_by_id
 
@@ -55,6 +56,8 @@ def is_indexable(rel_path: str) -> bool:
     suffix = Path(rel_path).suffix.lower()
     if suffix in SKIP_SUFFIXES:
         return False
+    if suffix == ".gak":
+        return is_gak_rule_file(rel_path)
     if name in INDEX_NAMES:
         return True
     return suffix in INDEX_SUFFIXES

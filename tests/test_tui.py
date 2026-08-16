@@ -4,6 +4,7 @@ import asyncio
 
 from session import ChatSession
 from tui import GagooApp
+from version import __version__
 
 
 class _DummyClient:
@@ -41,6 +42,7 @@ def test_tui_composes_header_and_prompt():
             await pilot.pause()
             header = _static_text(app.query_one("#header"))
             assert "gagoo" in header
+            assert __version__ in header
             assert "qwen2.5:7b" in header
             prompt = app.query_one("#prompt")
             assert prompt.placeholder.startswith("Message gagoo")
@@ -68,6 +70,26 @@ def test_tui_sends_prompt_and_shows_reply():
                 _static_text(child) for child in app.query_one("#transcript").children
             ]
             assert any("pong: hi" in body for body in bodies)
+
+    asyncio.run(run())
+
+
+def test_tui_startup_prompt_runs_without_user_input():
+    session = _FakeSession()
+    session.startup_prompt = "do standing web task"
+    session.web_enabled = True
+    session.rebuild_tools()
+    app = GagooApp(session, model="qwen2.5:7b")
+
+    async def run():
+        async with app.run_test() as pilot:
+            for _ in range(40):
+                await pilot.pause(0.05)
+                if session.asked:
+                    break
+            assert session.asked == ["do standing web task"]
+            status = _static_text(app.query_one("#status"))
+            assert "web on" in status
 
     asyncio.run(run())
 

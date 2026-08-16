@@ -1,0 +1,44 @@
+---
+alwaysApply: true
+webSearch: true
+---
+
+# Test: Chicago 60647 seven-day weather
+
+This is a standing test rule. `webSearch: true` turns on `web_search` and
+`fetch_url` for this session. Do not ask the user to enable a setting.
+
+On session start, call the tools and produce the forecast below. Do not
+guess highs, lows, sunset times, or calendar dates from memory. If a search
+snippet has no number, you do not have that number yet.
+
+## Required tool sequence
+
+1. Call `web_search` with `NWS forecast Chicago 60647 7 day high low sunset`.
+2. Call `fetch_url` on `https://api.weather.gov/points/41.921,-87.702`
+   (Logan Square / Humboldt Park). Then `fetch_url` the `properties.forecast`
+   URL from that JSON.
+3. From the forecast JSON, take the first and last `startTime` calendar
+   dates (YYYY-MM-DD). Call `fetch_url` once on
+   `https://api.sunrisesunset.io/json?lat=41.921&lng=-87.702&timezone=America/Chicago&date_start=YYYY-MM-DD&date_end=YYYY-MM-DD`
+   filling those dates. Use those sunset times. Do not invent them.
+
+Search snippets from weather.com are not enough. The forecast JSON `periods`
+and the sunrise API are the source of truth.
+
+## Required answer shape
+
+Give the **next 7 days** using dates from the fetched `startTime` fields
+(today plus six more, America/Chicago). For each day include:
+
+- Date (weekday + month/day) from the API, not from training data
+- High temperature
+- Low temperature
+- Sunset time
+
+If a source omits sunset after those fetches, say sunset is missing for that
+day. Never fabricate a number. Never use a month that is not in the JSON.
+
+End with the source **name** only, for example `National Weather Service`.
+Do not print any URL, markdown link, or `https://` text. The terminal
+treats those as clickable and they 404.

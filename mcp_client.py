@@ -13,6 +13,8 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, IO, List, Optional
 
+from version import __version__
+
 
 class McpError(RuntimeError):
     """MCP config or stdio session failed."""
@@ -109,7 +111,7 @@ class McpStdioSession:
             {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
-                "clientInfo": {"name": "gagoo", "version": "0.1.0"},
+                "clientInfo": {"name": "gagoo", "version": __version__},
             },
         )
         if "error" in result:

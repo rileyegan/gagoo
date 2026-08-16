@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 from agent_loop import run_agent_loop
 from ollama_client import OllamaClient, OllamaError
@@ -13,9 +15,38 @@ SYSTEM_PROMPT = (
     "You are gagoo, a local assistant. The language model runs on this machine. "
     "Use search_repo before guessing about files in configured git roots. "
     "Do not invent paths. Never claim to have read gitignored files such as "
-    "bank statements. Use web_search or MCP tools only if they are available. "
-    "Do not send private file contents to web search."
+    "bank statements. Use web_search, fetch_url, or MCP tools only if they "
+    "are available. fetch_url is for public http(s) pages only, not "
+    "localhost. Do not send private file contents to web search. "
+    "Never print http or https URLs in your reply. Terminals treat them as "
+    "clickable links and they 404. Cite a source by name only "
+    "(for example: National Weather Service)."
 )
+
+_MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\(https?://[^)\s]+\)", re.IGNORECASE)
+_BARE_URL = re.compile(r"<?https?://[^\s<>]+>?", re.IGNORECASE)
+
+
+def without_clickable_urls(text: str) -> str:
+    """Replace http(s) URLs so the terminal cannot cmd-click them."""
+
+    def _from_markdown(match: re.Match) -> str:
+        label = match.group(1).strip()
+        if label and not label.lower().startswith("http"):
+            return label
+        return _hostname(match.group(0))
+
+    def _from_bare(match: re.Match) -> str:
+        return _hostname(match.group(0))
+
+    cleaned = _MARKDOWN_LINK.sub(_from_markdown, text)
+    return _BARE_URL.sub(_from_bare, cleaned)
+
+
+def _hostname(raw: str) -> str:
+    url = raw.strip("<>")
+    host = urlparse(url).hostname
+    return host if host else "source"
 
 HELP_TEXT = (
     "Commands:\n"
@@ -64,19 +95,23 @@ class ChatSession:
         web_enabled: bool = False,
         repo_enabled: bool = True,
         mcp_tools: Optional[List[Dict[str, Any]]] = None,
+        system_prompt: Optional[str] = None,
+        startup_prompt: Optional[str] = None,
     ) -> None:
         self.client = client
         self.dispatcher = dispatcher
         self.web_enabled = web_enabled
         self.repo_enabled = repo_enabled
         self.mcp_tools = list(mcp_tools or [])
+        self.startup_prompt = startup_prompt
         self.tools = session_tools(
             web=web_enabled,
             mcp_ollama_tools=self.mcp_tools,
             repo=repo_enabled,
         )
+        prompt = SYSTEM_PROMPT if system_prompt is None else system_prompt
         self.messages: List[Dict[str, Any]] = [
-            {"role": "system", "content": SYSTEM_PROMPT}
+            {"role": "system", "content": prompt}
         ]
 
     def rebuild_tools(self) -> None:
@@ -127,5 +162,6 @@ class ChatSession:
         except OllamaError:
             self.messages.pop()
             raise
+        reply = without_clickable_urls(reply)
         self.messages.append({"role": "assistant", "content": reply})
         return reply

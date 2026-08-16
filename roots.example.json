@@ -2,7 +2,7 @@
   "roots": [
     {
       "id": "datastuff",
-      "path": "/Users/rileyegan/src/GitHub/datastuff"
+      "path": "/path/to/datastuff"
     }
   ]
 }

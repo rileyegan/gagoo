@@ -8,10 +8,33 @@ This is not an air-gapped box. The model runs on this Mac; you choose when anyth
 
 `roots.json` lists git checkouts on this machine. Indexing runs `git ls-files` **inside each root**, so that repo’s `.gitignore` still applies.
 
-- **In:** markdown, Python, Cursor rules (`.mdc`), toml/yaml, `requirements.txt`
-- **Out:** gitignored paths (including `statements/`), binaries, and large dumps such as CSV
+- **In:** markdown, Python, `rules/*.gak`, Cursor `.mdc` (search only), toml/yaml, `requirements.txt`
+- **Out:** gitignored paths (including `statements/`), binaries, large dumps such as CSV, and `.gak` files **outside** `rules/`
 
 The embedding index lives in `.index/` (gitignored). It is not a second copy of those projects.
+
+## Standing `.gak` files (`rules/` only)
+
+Cursor `.mdc` rules are **not** used. Gagoo only reads **`.gak` files that live in a `rules/` directory** at the root of this repo or of an allowlisted checkout. A `.gak` file anywhere else is ignored.
+
+Each file is markdown. Optional YAML frontmatter at the top:
+
+```markdown
+---
+alwaysApply: true
+webSearch: true
+---
+
+Your markdown goes here.
+```
+
+- **`alwaysApply: true`** — the session **must** read this file before chat starts and injects it into the system prompt. If it cannot be read, chat will not start.
+- **`alwaysApply: false`** or omitted — not injected; it can still be indexed for search.
+- **`webSearch: true`** — turns on the `web_search` and `fetch_url` tools for this session (no `--web` flag) and runs those instructions at startup. Query text and fetched URLs leave the machine. Search snippets often omit numbers; `fetch_url` loads a public page or JSON API (localhost is refused).
+
+This repo ships `rules/instructions.gak` with `alwaysApply: true`, and `rules/test-chicago-weather.gak` with `alwaysApply` plus `webSearch`. Add more files as `rules/whatever.gak`. In datastuff, use `datastuff/rules/*.gak`.
+
+Restart the TUI after edits. `--no-rules` skips all of this.
 
 Cursor’s Google Workspace / browser MCP servers live inside Cursor. This agent does not inherit them. Attach your own stdio MCP servers in `mcp.json` if you want MCP tools here.
 
@@ -56,7 +79,7 @@ Optional later: `ollama pull qwen2.5:14b` and `python3 chat.py --model qwen2.5:1
 cp roots.example.json roots.json
 ```
 
-`roots.json` is gitignored. The example points at `/Users/rileyegan/src/GitHub/datastuff`.
+`roots.json` is gitignored. The example uses `/path/to/datastuff`; point yours at a git checkout on this machine.
 
 ## Index and chat
 
@@ -74,7 +97,10 @@ python3 index-repo.py
 # Falls back to a gagoo> line prompt if stdin is not a TTY.
 python3 chat.py
 
-# Same UI, but enable web search (query text leaves the machine)
+# Print the VERSION file (gagoo 0.1.0)
+python3 chat.py --version
+
+# Same UI, but enable web search and public URL fetch (query text leaves the machine)
 python3 chat.py --web
 
 # Line-oriented prompt instead of the full-screen UI
@@ -102,6 +128,10 @@ Default tests do **not** need Ollama or the network.
 python3 -m pytest -m "not ollama"
 # Live round-trip (skips if ollama or the model is missing)
 python3 -m pytest -m ollama
+
+# Same checks GitHub Actions runs as separate jobs
+python3 repo_checks.py version
+python3 repo_checks.py pii
 ```
 
 ### Manual smoke (after Ollama is installed)
@@ -111,6 +141,10 @@ python3 -m pytest -m ollama
 3. A question about bank CSVs should not be answered from those files (they are not indexed).
 4. `python3 chat.py --web` once, then a session without `--web`.
 
+## Version
+
+`VERSION` is the release number (`python3 chat.py --version`). `CHANGELOG.md` is a table: timestamp, type, notes, version, and whether that change bumped `VERSION`. The current `VERSION` must appear in at least one row with real notes and `Bumped` true. On pull requests that change other files, CI fails unless `VERSION` increases and the changelog has a row for the new number.
+
 ## Privacy
 
 - Inference and the repo index stay on this machine.
@@ -118,6 +152,7 @@ python3 -m pytest -m ollama
 - This repo does not vendor copies of other checkouts.
 - `--web` and `--mcp`: query/tool arguments can leave the machine.
 - Do not commit `.index/`, `roots.json`, `mcp.json`, or model weights.
+- The `pii` CI job fails if tracked files look like they contain emails, phone numbers, SSNs, home-directory paths, or secrets.
 
 ## Layout
 
@@ -125,6 +160,10 @@ python3 -m pytest -m ollama
 | --- | --- |
 | `chat.py` | Entry point: terminal UI (default) or `--plain` REPL |
 | `tui.py` | Full-screen Textual UI |
+| `VERSION` | Release number (single `X.Y.Z` line) |
+| `CHANGELOG.md` | Table of changes (timestamp, type, notes, version, bumped) |
+| `repo_checks.py` | CI: `version` and `pii` checks |
+| `rules/*.gak` | Standing markdown; `alwaysApply: true` is required at session start |
 | `session.py` | Shared slash commands and chat turn |
 | `index-repo.py` | Build `.index/` |
 | `roots.example.json` | Sample allowlist |

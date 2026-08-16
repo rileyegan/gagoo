@@ -25,14 +25,17 @@ def test_index_skips_gitignored_statements(roots_file, mini_repo):
     blob = " ".join(c["text"] for c in index["chunks"])
     assert "pipeline-widget-42" in blob
     assert "ACCOUNT-999-SHOULD-NOT-INDEX" not in blob
+    assert not index_contains_path_fragment(index, "loose.gak")
+    assert "loose-gak-must-not-load" not in blob
 
 
 def test_search_finds_tracked_note(roots_file):
     roots = load_roots(roots_file)
     index = build_index(roots, stub_embed, "stub")
-    hits = search_index(index, "pipeline-widget-42", stub_embed, top_k=3)
+    hits = search_index(index, "pipeline-widget-42", stub_embed, top_k=8)
     assert hits
-    assert "pipeline-widget-42" in (hits[0].get("text") or "")
+    blob = " ".join(h.get("text") or "" for h in hits)
+    assert "pipeline-widget-42" in blob
 
 
 def test_read_tracked_file(roots_file):

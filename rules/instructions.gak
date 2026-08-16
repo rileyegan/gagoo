@@ -1,0 +1,13 @@
+---
+alwaysApply: true
+---
+
+# Gagoo standing instructions
+
+This file is markdown in `rules/` with a `.gak` suffix. `alwaysApply: true`
+means it is read before every session starts and injected into the system prompt.
+
+- Search allowlisted repos before guessing about files.
+- Follow any other alwaysApply `.gak` files listed in the system prompt.
+- Do not claim to have read gitignored paths such as bank statements.
+- Web search and MCP only when those tools are actually enabled.

@@ -12,7 +12,7 @@ from indexer import (
     search_index,
 )
 from roots import RootsError, load_roots
-from web_search import WEB_WARNING, web_search
+from web_search import fetch_url, web_search
 
 SEARCH_REPO_TOOL = {
     "type": "function",
@@ -60,7 +60,8 @@ WEB_SEARCH_TOOL = {
         "name": "web_search",
         "description": (
             "Search the public web. Query text leaves this machine. "
-            "Do not send private file contents."
+            "Do not send private file contents. "
+            "Snippets often omit numbers; use fetch_url on a result URL."
         ),
         "parameters": {
             "type": "object",
@@ -68,6 +69,29 @@ WEB_SEARCH_TOOL = {
                 "query": {"type": "string"},
             },
             "required": ["query"],
+        },
+    },
+}
+
+FETCH_URL_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "fetch_url",
+        "description": (
+            "Download one public http(s) page or JSON API. "
+            "Use after web_search when snippets lack highs, lows, sunset, "
+            "or other numbers. Localhost and private IPs are refused. "
+            "The URL leaves this machine."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "Full http or https URL",
+                },
+            },
+            "required": ["url"],
         },
     },
 }
@@ -82,7 +106,7 @@ def enabled_tools(
     if repo:
         tools.extend([SEARCH_REPO_TOOL, READ_REPO_FILE_TOOL])
     if web:
-        tools.append(WEB_SEARCH_TOOL)
+        tools.extend([WEB_SEARCH_TOOL, FETCH_URL_TOOL])
     if mcp_ollama_tools:
         tools.extend(mcp_ollama_tools)
     return tools
@@ -103,12 +127,14 @@ class ToolDispatcher:
         self,
         embed_fn: Callable[[str], List[float]],
         web_fn: Optional[Callable[[str], str]] = None,
+        fetch_fn: Optional[Callable[[str], str]] = None,
         mcp_call: Optional[Callable[[str, Dict[str, Any]], str]] = None,
         roots_loader: Callable[[], List[Dict[str, str]]] = load_roots,
         index_loader: Callable[[], Dict[str, Any]] = load_index,
     ) -> None:
         self.embed_fn = embed_fn
         self.web_fn = web_fn or web_search
+        self.fetch_fn = fetch_fn or fetch_url
         self.mcp_call = mcp_call
         self.roots_loader = roots_loader
         self.index_loader = index_loader
@@ -129,6 +155,8 @@ class ToolDispatcher:
                 )
             if name == "web_search":
                 return self.web_fn(str(arguments.get("query") or ""))
+            if name == "fetch_url":
+                return self.fetch_fn(str(arguments.get("url") or ""))
             if name.startswith("mcp_") and self.mcp_call:
                 return self.mcp_call(name, arguments)
             return "Unknown tool: {0}".format(name)

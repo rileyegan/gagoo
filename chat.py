@@ -17,7 +17,15 @@ from mcp_client import (
 )
 from ollama_client import OllamaClient, OllamaError
 from paths import DEFAULT_MODEL, MCP_PATH, OLLAMA_HOST
-from session import ChatSession, session_tools
+from version import __version__
+from roots import RootsError, load_roots
+from rules import (
+    STARTUP_WEB_PROMPT,
+    StandingRulesError,
+    compose_system_prompt,
+    load_standing_rules,
+)
+from session import SYSTEM_PROMPT, ChatSession, session_tools
 from tools import ToolDispatcher, tool_names
 from web_search import WEB_WARNING
 
@@ -28,6 +36,11 @@ __all__ = ["parse_args", "session_tools", "main"]
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="Chat with a local Ollama model. Web and MCP are off unless flagged."
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version="gagoo {0}".format(__version__),
     )
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Ollama model tag")
     parser.add_argument("--host", default=OLLAMA_HOST, help="Ollama base URL")
@@ -56,6 +69,11 @@ def parse_args(argv=None):
         action="store_true",
         help="Use the gagoo> line prompt instead of the full-screen terminal UI",
     )
+    parser.add_argument(
+        "--no-rules",
+        action="store_true",
+        help="Skip reading rules/*.gak files (including alwaysApply)",
+    )
     return parser.parse_args(argv)
 
 
@@ -75,7 +93,7 @@ def build_dispatcher(client: OllamaClient, mcp_bundle: Optional[McpBundle]) -> T
 
 
 def repl(session: ChatSession) -> int:
-    print("gagoo — local Ollama ({0})".format(session.client.model))
+    print("gagoo {0} — local Ollama ({1})".format(__version__, session.client.model))
     print("Tools: {0}".format(", ".join(tool_names(session.tools)) or "(none)"))
     print("Type /help for commands. /quit to exit.")
     while True:
@@ -128,16 +146,41 @@ def main(argv=None) -> int:
                 "MCP is on, but mcp.json lists no servers. "
                 "Cursor's Google Workspace MCP is a different process and is not used here."
             )
-    if args.web:
-        notices.append(WEB_WARNING)
     client = OllamaClient(host=args.host, model=args.model)
     dispatcher = build_dispatcher(client, mcp_bundle)
+    prompt = SYSTEM_PROMPT
+    web_enabled = args.web
+    startup_prompt = None
+    if not args.no_rules:
+        try:
+            roots = load_roots()
+        except RootsError:
+            roots = []
+        try:
+            standing = load_standing_rules(roots)
+        except StandingRulesError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        prompt = compose_system_prompt(SYSTEM_PROMPT, standing)
+        notices.append(standing.summary())
+        if standing.web_search:
+            web_enabled = True
+            notices.append(
+                "Web search enabled by rules/*.gak (webSearch: true). "
+                "No --web flag needed."
+            )
+        if standing.run_at_start:
+            startup_prompt = STARTUP_WEB_PROMPT
+    if web_enabled and WEB_WARNING not in notices:
+        notices.append(WEB_WARNING)
     session = ChatSession(
         client=client,
         dispatcher=dispatcher,
-        web_enabled=args.web,
+        web_enabled=web_enabled,
         repo_enabled=not args.no_repo,
         mcp_tools=mcp_ollama,
+        system_prompt=prompt,
+        startup_prompt=startup_prompt,
     )
     try:
         if _use_tui(args):
@@ -146,6 +189,12 @@ def main(argv=None) -> int:
             return run_tui(session, args.model, notices=notices)
         for notice in notices:
             print(notice)
+        if session.startup_prompt:
+            print("Running standing .gak webSearch tasks…")
+            try:
+                print(session.ask(session.startup_prompt))
+            except OllamaError as exc:
+                print(exc, file=sys.stderr)
         return repl(session)
     finally:
         if mcp_bundle is not None:

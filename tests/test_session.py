@@ -67,10 +67,24 @@ def test_plain_prompt_passes_through():
     assert result.text == "What is in datastuff?"
 
 
+def test_without_clickable_urls_strips_http_links():
+    from session import without_clickable_urls
+
+    text = (
+        "Source: [NWS](https://api.weather.gov/gridpoints/LOT/73,75/forecast)\n"
+        "Also <https://forecast.weather.gov/MapClick.php?lat=41.921&lon=-87.702>"
+    )
+    cleaned = without_clickable_urls(text)
+    assert "http" not in cleaned.lower()
+    assert "NWS" in cleaned
+    assert "forecast.weather.gov" in cleaned
+
+
 def test_status_line_mentions_web_and_tools():
     session = _session(web_enabled=True, repo_enabled=False)
     line = session.status_line()
     assert "web on" in line
     names = tool_names(session_tools(web=True, repo=False))
     assert "web_search" in names
+    assert "fetch_url" in names
     assert "search_repo" not in names

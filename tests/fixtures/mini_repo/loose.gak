@@ -1,0 +1,2 @@
+This loose.gak file sits outside rules/ and must not be read as a gagoo rule.
+loose-gak-must-not-load

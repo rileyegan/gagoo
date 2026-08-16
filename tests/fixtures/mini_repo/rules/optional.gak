@@ -1,0 +1,6 @@
+---
+alwaysApply: false
+---
+
+This optional rule should not be injected at session start.
+optional-gak-not-injected

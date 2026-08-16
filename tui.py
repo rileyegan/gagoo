@@ -12,6 +12,7 @@ from textual.worker import Worker, WorkerState
 from textual import work
 
 from session import ChatSession
+from version import __version__
 
 
 class GagooApp(App[int]):
@@ -123,15 +124,56 @@ class GagooApp(App[int]):
 
     def on_mount(self) -> None:
         self.query_one("#prompt", Input).focus()
-        self._mount_system(
-            "Local model on this machine. Repo search stays here. "
-            "Web search stays off until you type /web on."
-        )
+        if self.session.web_enabled:
+            self._mount_system(
+                "Local model on this machine. Repo search stays here. "
+                "Web search is on."
+            )
+        else:
+            self._mount_system(
+                "Local model on this machine. Repo search stays here. "
+                "Web search stays off unless a .gak file sets webSearch: true "
+                "or you type /web on."
+            )
         for notice in self.notices:
             self._mount_system(notice)
+        self._refresh_status()
+        if self.session.startup_prompt:
+            self.call_after_refresh(self._run_startup)
+
+    def _run_startup(self) -> None:
+        if self._busy or not self.session.startup_prompt:
+            return
+        self._launch_ask(
+            self.session.startup_prompt,
+            show_user=False,
+            preface="Running standing .gak webSearch tasks…",
+        )
+
+    def _launch_ask(
+        self,
+        text: str,
+        show_user: bool = True,
+        preface: Optional[str] = None,
+    ) -> None:
+        if self._busy:
+            return
+        if preface:
+            self._mount_system(preface)
+        if show_user:
+            self._mount_user(text)
+        self._set_busy(True)
+        self._thinking = Static(
+            "Gagoo is thinking…",
+            classes="message-system",
+            markup=False,
+        )
+        self._transcript().mount(self._thinking)
+        self._transcript().scroll_end(animate=False)
+        self.fetch_reply(text)
 
     def _header_text(self) -> str:
-        return "gagoo   {0}   local".format(self.model_name)
+        return "gagoo {0}   {1}   local".format(__version__, self.model_name)
 
     def _status_text(self) -> str:
         return "{0}   enter send   ctrl+c quit".format(self.session.status_line())
@@ -174,15 +216,7 @@ class GagooApp(App[int]):
             self._refresh_status()
             return
         self._mount_user(result.text)
-        self._set_busy(True)
-        self._thinking = Static(
-            "Gagoo is thinking…",
-            classes="message-system",
-            markup=False,
-        )
-        self._transcript().mount(self._thinking)
-        self._transcript().scroll_end(animate=False)
-        self.fetch_reply(result.text)
+        self._launch_ask(result.text, show_user=False)
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
