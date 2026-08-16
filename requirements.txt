@@ -1,5 +1,6 @@
 # Runtime deps. Inference talks to Ollama over HTTP (stdlib urllib).
 # ddgs: DuckDuckGo search used only when you pass --web.
 # textual: full-screen terminal UI (Claude Code-style). --plain skips it.
+# --gui uses stdlib tkinter (no extra package). Homebrew Python may need python-tk.
 ddgs>=9.0.0
 textual>=8.0,<9
