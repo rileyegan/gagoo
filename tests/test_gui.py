@@ -80,7 +80,7 @@ def test_ensure_tk_python_reexecs_a_candidate(monkeypatch):
     monkeypatch.delenv("GAGOO_TK_REEXEC", raising=False)
     monkeypatch.setattr(gagoo, "tk_python_candidates", lambda: ["/opt/fake/python3"])
     monkeypatch.setattr(gagoo, "python_has_tk", lambda exe: True)
-    monkeypatch.setattr(gagoo.os.path, "realpath", lambda path: path)
+    monkeypatch.setattr(gagoo.os.path, "realpath", lambda path, **_kwargs: path)
     monkeypatch.setattr(gagoo.sys, "argv", ["gagoo.py", "--web"])
     called = []
 

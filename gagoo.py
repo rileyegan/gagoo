@@ -59,7 +59,7 @@ def ensure_tk_python() -> None:
     if os.environ.get(_REEXEC_ENV):
         return
     current = os.path.realpath(sys.executable)
-    script = str(Path(sys.argv[0]).resolve()) if sys.argv else str(Path(__file__).resolve())
+    script = os.path.realpath(sys.argv[0] if sys.argv else __file__)
     for exe in tk_python_candidates():
         if os.path.realpath(exe) == current:
             continue

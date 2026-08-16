@@ -97,7 +97,7 @@ python3 index-repo.py
 # Falls back to a gagoo> line prompt if stdin is not a TTY.
 python3 chat.py
 
-# Print the VERSION file (gagoo 0.2.3)
+# Print the VERSION file (gagoo 0.2.4)
 python3 chat.py --version
 
 # Same UI, but enable web search and public URL fetch (query text leaves the machine)

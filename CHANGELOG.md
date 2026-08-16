@@ -4,6 +4,7 @@ Each row is one change, newest first. **Type** is `added`, `changed`, `fixed`, `
 
 | Timestamp | Type | Notes | Version | Bumped |
 | --- | --- | --- | --- | --- |
+| 2026-08-15T21:20:00-05:00 | fixed | GUI re-exec test accepts Python 3.11 `os.path.realpath(..., strict=)` so CI pytest passes. | 0.2.4 | true |
 | 2026-08-15T21:05:00-05:00 | fixed | PII test fixture splits the sample phone so the scanner does not flag the test file. | 0.2.3 | false |
 | 2026-08-15T21:00:00-05:00 | fixed | Desktop window now uses the same header, transcript, and prompt layout as the terminal UI. The question box was previously packed away to zero height. | 0.2.3 | true |
 | 2026-08-15T20:45:00-05:00 | fixed | `python3 gagoo.py` re-runs itself with `.venv` or `/usr/bin/python3` when Homebrew Python has no tkinter. | 0.2.2 | true |
