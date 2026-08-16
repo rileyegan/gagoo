@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local Ollama chat. Default is a terminal UI; --plain is a gagoo> REPL."""
+"""Local Ollama chat. Default is a terminal UI; --plain is a REPL; --gui is a window."""
 
 from __future__ import annotations
 
@@ -70,6 +70,11 @@ def parse_args(argv=None):
         help="Use the gagoo> line prompt instead of the full-screen terminal UI",
     )
     parser.add_argument(
+        "--gui",
+        action="store_true",
+        help="Open a desktop window (black chrome, dark grey transcript)",
+    )
+    parser.add_argument(
         "--no-rules",
         action="store_true",
         help="Skip reading rules/*.gak files (including alwaysApply)",
@@ -127,6 +132,10 @@ def _use_tui(args) -> bool:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    if args.gui:
+        from gagoo import ensure_tk_python
+
+        ensure_tk_python()
     notices: List[str] = []
     mcp_bundle: Optional[McpBundle] = None
     mcp_ollama: List = []
@@ -183,6 +192,10 @@ def main(argv=None) -> int:
         startup_prompt=startup_prompt,
     )
     try:
+        if args.gui:
+            from gagoo import run_gui
+
+            return run_gui(session, args.model, notices=notices)
         if _use_tui(args):
             from tui import run_tui
 

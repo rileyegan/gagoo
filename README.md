@@ -97,11 +97,14 @@ python3 index-repo.py
 # Falls back to a gagoo> line prompt if stdin is not a TTY.
 python3 chat.py
 
-# Print the VERSION file (gagoo 0.1.0)
+# Print the VERSION file (gagoo 0.2.3)
 python3 chat.py --version
 
 # Same UI, but enable web search and public URL fetch (query text leaves the machine)
 python3 chat.py --web
+
+# Desktop window: black chrome, question box, dark grey transcript
+python3 gagoo.py
 
 # Line-oriented prompt instead of the full-screen UI
 python3 chat.py --plain
@@ -111,7 +114,7 @@ cp mcp.example.json mcp.json
 python3 chat.py --mcp
 ```
 
-In the UI or the REPL: `/help` lists commands, `/quit` exits, `/web on` and `/web off` toggle web search for that session. `ctrl+c` also quits the UI.
+In the UI, the desktop window, or the REPL: `/help` lists commands, `/quit` exits, `/web on` and `/web off` toggle web search for that session. `ctrl+c` also quits the terminal UI.
 
 ## Tests
 
@@ -136,7 +139,7 @@ python3 repo_checks.py pii
 
 ### Manual smoke (after Ollama is installed)
 
-1. `python3 chat.py` — terminal UI opens; model replies, no web/MCP. (`--plain` if you want the line prompt.)
+1. `python3 chat.py` — terminal UI opens; model replies, no web/MCP. (`--plain` for the line prompt, `python3 gagoo.py` for the desktop window.)
 2. Copy `roots.example.json` to `roots.json` pointing at datastuff; `python3 index-repo.py`; ask about `run-pipeline.py`.
 3. A question about bank CSVs should not be answered from those files (they are not indexed).
 4. `python3 chat.py --web` once, then a session without `--web`.
@@ -158,8 +161,9 @@ python3 repo_checks.py pii
 
 | Path | Role |
 | --- | --- |
-| `chat.py` | Entry point: terminal UI (default) or `--plain` REPL |
+| `chat.py` | Entry point: terminal UI (default), `--gui` window, or `--plain` REPL |
 | `tui.py` | Full-screen Textual UI |
+| `gagoo.py` | Desktop window (stdlib tkinter); `python3 gagoo.py` |
 | `VERSION` | Release number (single `X.Y.Z` line) |
 | `CHANGELOG.md` | Table of changes (timestamp, type, notes, version, bumped) |
 | `repo_checks.py` | CI: `version` and `pii` checks |

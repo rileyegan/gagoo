@@ -30,6 +30,11 @@ def test_cli_plain_flag():
     assert parse_args(["--plain"]).plain is True
 
 
+def test_cli_gui_flag():
+    assert parse_args([]).gui is False
+    assert parse_args(["--gui"]).gui is True
+
+
 def test_cli_no_rules_flag():
     assert parse_args([]).no_rules is False
     assert parse_args(["--no-rules"]).no_rules is True

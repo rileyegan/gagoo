@@ -4,6 +4,11 @@ Each row is one change, newest first. **Type** is `added`, `changed`, `fixed`, `
 
 | Timestamp | Type | Notes | Version | Bumped |
 | --- | --- | --- | --- | --- |
+| 2026-08-15T21:05:00-05:00 | fixed | PII test fixture splits the sample phone so the scanner does not flag the test file. | 0.2.3 | false |
+| 2026-08-15T21:00:00-05:00 | fixed | Desktop window now uses the same header, transcript, and prompt layout as the terminal UI. The question box was previously packed away to zero height. | 0.2.3 | true |
+| 2026-08-15T20:45:00-05:00 | fixed | `python3 gagoo.py` re-runs itself with `.venv` or `/usr/bin/python3` when Homebrew Python has no tkinter. | 0.2.2 | true |
+| 2026-08-15T20:40:00-05:00 | changed | Desktop window is `gagoo.py` (`python3 gagoo.py`). `chat.py --gui` still opens the same window. | 0.2.1 | true |
+| 2026-08-15T20:35:00-05:00 | added | Desktop window (`chat.py --gui` or `gui.py`): black chrome, a question box, and the transcript on dark grey with white text. Uses stdlib tkinter. | 0.2.0 | true |
 | 2026-08-15T20:17:00-05:00 | changed | Changelog is a table (timestamp, type, notes, version, bumped) instead of Keep a Changelog headings. | 0.1.0 | false |
 | 2026-08-15 | added | A `VERSION` file, this changelog, `chat.py --version`, and CI jobs that fail when the version is unclear or stale, or when tracked files look like they contain PII. | 0.1.0 | true |
 | 2026-08-15 | added | Opt-in web search and stdio MCP servers. | 0.1.0 | false |

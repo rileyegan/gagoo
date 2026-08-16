@@ -59,7 +59,7 @@ def test_load_version_text_requires_one_line():
 
 
 def test_load_version_from_this_repo():
-    assert parse_semver(load_version()) == (0, 1, 0)
+    assert parse_semver(load_version()) == (0, 2, 3)
 
 
 def test_consistency_ok(tmp_path: Path):
@@ -218,7 +218,7 @@ def test_first_version_on_branch_without_base_file_is_ok(tmp_path: Path):
 def test_scan_text_flags_email_ssn_home_and_secrets():
     email = "name@" + "host.tld"
     ssn = "-".join(["078", "05", "1120"])
-    phone = "(" + "555) 010-0100"
+    phone = "(" + "555) " + "010-0100"
     aws = "AKIA" + ("A" * 16)
     home = "/Users/" + "alex/src/proj"
     key = "-----BEGIN " + "RSA PRIVATE KEY-----"
