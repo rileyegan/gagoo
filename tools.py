@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional
 
+from domains import DomainHub, ToolFlags, domain_tool_schemas
 from indexer import (
     IndexError_,
     format_search_hits,
@@ -101,14 +102,18 @@ def enabled_tools(
     repo: bool = True,
     web: bool = False,
     mcp_ollama_tools: Optional[List[Dict[str, Any]]] = None,
+    flags: Optional[ToolFlags] = None,
 ) -> List[Dict[str, Any]]:
+    if flags is None:
+        flags = ToolFlags(repo=repo, web=web, mcp_ollama_tools=mcp_ollama_tools)
     tools: List[Dict[str, Any]] = []
-    if repo:
+    if flags.repo:
         tools.extend([SEARCH_REPO_TOOL, READ_REPO_FILE_TOOL])
-    if web:
+    if flags.web:
         tools.extend([WEB_SEARCH_TOOL, FETCH_URL_TOOL])
-    if mcp_ollama_tools:
-        tools.extend(mcp_ollama_tools)
+    tools.extend(domain_tool_schemas(flags))
+    if flags.mcp_ollama_tools:
+        tools.extend(flags.mcp_ollama_tools)
     return tools
 
 
@@ -131,6 +136,7 @@ class ToolDispatcher:
         mcp_call: Optional[Callable[[str, Dict[str, Any]], str]] = None,
         roots_loader: Callable[[], List[Dict[str, str]]] = load_roots,
         index_loader: Callable[[], Dict[str, Any]] = load_index,
+        hub: Optional[DomainHub] = None,
     ) -> None:
         self.embed_fn = embed_fn
         self.web_fn = web_fn or web_search
@@ -138,9 +144,14 @@ class ToolDispatcher:
         self.mcp_call = mcp_call
         self.roots_loader = roots_loader
         self.index_loader = index_loader
+        self.hub = hub
 
     def dispatch(self, name: str, arguments: Dict[str, Any]) -> str:
         try:
+            if self.hub is not None:
+                domain = self.hub.dispatch(name, arguments)
+                if domain is not None:
+                    return domain
             if name == "search_repo":
                 query = str(arguments.get("query") or "")
                 index = self.index_loader()

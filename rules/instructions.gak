@@ -10,4 +10,7 @@ means it is read before every session starts and injected into the system prompt
 - Search allowlisted repos before guessing about files.
 - Follow any other alwaysApply `.gak` files listed in the system prompt.
 - Do not claim to have read gitignored paths such as bank statements.
+- If query_spend is available, use it for money questions and do not invent amounts.
+- If remember/recall are available, store standing facts there.
+- If pantry tools are available, mark items out when the user says so.
 - Web search and MCP only when those tools are actually enabled.

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from chat import parse_args, session_tools
+from chat import flags_from_args, parse_args, session_tools
 from tools import tool_names
 from version import __version__
 
@@ -38,6 +38,23 @@ def test_cli_gui_flag():
 def test_cli_no_rules_flag():
     assert parse_args([]).no_rules is False
     assert parse_args(["--no-rules"]).no_rules is True
+
+
+def test_cli_serve_enables_assistant_and_finance():
+    args = parse_args(["--serve"])
+    assert args.serve is True
+    flags = flags_from_args(args)
+    flags.repo = False
+    names = tool_names(session_tools(flags=flags))
+    assert "query_spend" in names
+    assert "remember" in names
+    assert "pantry_out" in names
+    assert "import_order" in names
+    assert "whats_today" in names
+    assert "checklist_add" in names
+    assert "habit_log" in names
+    assert "sports_gameday" in names
+    assert "travel_pref" in names
 
 
 def test_cli_version(capsys):

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.gagoo.serve</string>
+  <key>WorkingDirectory</key>
+  <string>/Users/YOUR_USER/src/GitHub/gagoo</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/YOUR_USER/src/GitHub/gagoo/.venv/bin/python3</string>
+    <string>chat.py</string>
+    <string>--serve</string>
+    <string>--web</string>
+    <string>--bind</string>
+    <string>tailscale</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/gagoo-serve.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/gagoo-serve.err</string>
+</dict>
+</plist>

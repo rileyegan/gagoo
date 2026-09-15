@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 from agent_loop import run_agent_loop
+from domains import ToolFlags
 from ollama_client import OllamaClient, OllamaError
 from tools import ToolDispatcher, enabled_tools, tool_names
 from web_search import WEB_WARNING
@@ -18,6 +19,11 @@ SYSTEM_PROMPT = (
     "bank statements. Use web_search, fetch_url, or MCP tools only if they "
     "are available. fetch_url is for public http(s) pages only, not "
     "localhost. Do not send private file contents to web search. "
+    "When remember/recall exist, save standing facts there and recall them "
+    "instead of guessing. When query_spend exists, use it for money questions "
+    "and never invent amounts. When pantry tools exist, mark items out when "
+    "the user says they are out, and import_order for grocery lists or mail "
+    "snippets — do not claim you logged into a grocery store. "
     "Never print http or https URLs in your reply. Terminals treat them as "
     "clickable links and they 404. Cite a source by name only "
     "(for example: National Weather Service)."
@@ -71,8 +77,11 @@ def session_tools(
     web: bool = False,
     mcp_ollama_tools: Optional[List[Dict[str, Any]]] = None,
     repo: bool = True,
+    flags: Optional[ToolFlags] = None,
 ) -> List[Dict[str, Any]]:
-    return enabled_tools(repo=repo, web=web, mcp_ollama_tools=mcp_ollama_tools)
+    if flags is None:
+        flags = ToolFlags(repo=repo, web=web, mcp_ollama_tools=mcp_ollama_tools)
+    return enabled_tools(flags=flags)
 
 
 def chat_once(
@@ -97,6 +106,7 @@ class ChatSession:
         mcp_tools: Optional[List[Dict[str, Any]]] = None,
         system_prompt: Optional[str] = None,
         startup_prompt: Optional[str] = None,
+        flags: Optional[ToolFlags] = None,
     ) -> None:
         self.client = client
         self.dispatcher = dispatcher
@@ -104,22 +114,27 @@ class ChatSession:
         self.repo_enabled = repo_enabled
         self.mcp_tools = list(mcp_tools or [])
         self.startup_prompt = startup_prompt
-        self.tools = session_tools(
-            web=web_enabled,
-            mcp_ollama_tools=self.mcp_tools,
-            repo=repo_enabled,
-        )
+        if flags is None:
+            flags = ToolFlags(
+                repo=repo_enabled,
+                web=web_enabled,
+                mcp_ollama_tools=self.mcp_tools,
+            )
+        self.flags = flags
+        self.flags.repo = repo_enabled
+        self.flags.web = web_enabled
+        self.flags.mcp_ollama_tools = self.mcp_tools
         prompt = SYSTEM_PROMPT if system_prompt is None else system_prompt
         self.messages: List[Dict[str, Any]] = [
             {"role": "system", "content": prompt}
         ]
+        self.tools = session_tools(flags=self.flags)
 
     def rebuild_tools(self) -> None:
-        self.tools[:] = session_tools(
-            web=self.web_enabled,
-            mcp_ollama_tools=self.mcp_tools,
-            repo=self.repo_enabled,
-        )
+        self.flags.web = self.web_enabled
+        self.flags.repo = self.repo_enabled
+        self.flags.mcp_ollama_tools = self.mcp_tools
+        self.tools[:] = session_tools(flags=self.flags)
 
     def status_line(self) -> str:
         names = tool_names(self.tools)

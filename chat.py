@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local Ollama chat. Default is a terminal UI; --plain is a REPL; --gui is a window."""
+"""Local Ollama chat. Default is a terminal UI; --plain is a REPL; --gui is a window; --serve is the phone API."""
 
 from __future__ import annotations
 
@@ -16,14 +16,32 @@ from mcp_client import (
     mcp_tools_to_ollama,
 )
 from ollama_client import OllamaClient, OllamaError
-from paths import DEFAULT_MODEL, MCP_PATH, OLLAMA_HOST
+from paths import (
+    DEFAULT_MODEL,
+    DEFAULT_SERVE_BIND,
+    DEFAULT_SERVE_PORT,
+    MCP_PATH,
+    OLLAMA_HOST,
+    SERVE_TOKEN_PATH,
+    STATE_DIR,
+)
 from version import __version__
+from domains import DomainHub, ToolFlags
 from roots import RootsError, load_roots
 from rules import (
     STARTUP_WEB_PROMPT,
     StandingRulesError,
     compose_system_prompt,
     load_standing_rules,
+)
+from serve import (
+    ServeApp,
+    ServeError,
+    SessionHub,
+    load_or_create_token,
+    load_ui_html,
+    resolve_bind,
+    run_server,
 )
 from session import SYSTEM_PROMPT, ChatSession, session_tools
 from tools import ToolDispatcher, tool_names
@@ -79,6 +97,53 @@ def parse_args(argv=None):
         action="store_true",
         help="Skip reading rules/*.gak files (including alwaysApply)",
     )
+    parser.add_argument(
+        "--serve",
+        action="store_true",
+        help="HTTP phone UI and /api/chat (token required; not a public bind)",
+    )
+    parser.add_argument(
+        "--bind",
+        default=DEFAULT_SERVE_BIND,
+        help="Serve bind address: 127.0.0.1 (default) or tailscale",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=DEFAULT_SERVE_PORT,
+        help="Serve TCP port (default 8765)",
+    )
+    parser.add_argument(
+        "--token-file",
+        default=str(SERVE_TOKEN_PATH),
+        help="Gitignored file holding the serve bearer token",
+    )
+    parser.add_argument(
+        "--finance",
+        action="store_true",
+        help="Enable query_spend (reads local datastuff statement exports)",
+    )
+    parser.add_argument(
+        "--kitchen",
+        action="store_true",
+        help="Enable pantry, import_order, and recipe tools",
+    )
+    parser.add_argument(
+        "--assistant",
+        action="store_true",
+        help="Enable memory plus kitchen, calendar, mail, household, health, sports, and travel stores",
+    )
+    parser.add_argument(
+        "--no-memory",
+        action="store_true",
+        help="Disable remember/recall/forget",
+    )
+    parser.add_argument("--calendar", action="store_true", help="Enable local calendar tools")
+    parser.add_argument("--email", action="store_true", help="Enable local mail-snippet tools")
+    parser.add_argument("--home", action="store_true", help="Enable household checklists")
+    parser.add_argument("--health", action="store_true", help="Enable habit/health notes")
+    parser.add_argument("--sports", action="store_true", help="Enable gameday wrapper")
+    parser.add_argument("--travel", action="store_true", help="Enable travel prefs")
     return parser.parse_args(argv)
 
 
@@ -92,9 +157,50 @@ def _embed_fn_for_index(client: OllamaClient):
     return client.embed
 
 
-def build_dispatcher(client: OllamaClient, mcp_bundle: Optional[McpBundle]) -> ToolDispatcher:
+def flags_from_args(args, standing=None) -> ToolFlags:
+    flags = ToolFlags(repo=not args.no_repo, web=args.web)
+    if not args.no_memory:
+        flags.memory = True
+    if args.finance:
+        flags.finance = True
+    if args.kitchen:
+        flags.kitchen = True
+    if args.calendar:
+        flags.calendar = True
+    if args.email:
+        flags.email = True
+    if args.home:
+        flags.home = True
+    if args.health:
+        flags.health = True
+    if args.sports:
+        flags.sports = True
+    if args.travel:
+        flags.travel = True
+    if args.assistant or args.serve:
+        flags.enable_assistant()
+    if args.serve:
+        flags.finance = True
+    if standing is not None:
+        standing.apply_to_flags(flags)
+    if args.no_memory:
+        flags.memory = False
+    flags.repo = not args.no_repo
+    flags.web = bool(args.web) or flags.web
+    return flags
+
+
+def build_dispatcher(
+    client: OllamaClient,
+    mcp_bundle: Optional[McpBundle],
+    hub: Optional[DomainHub] = None,
+) -> ToolDispatcher:
     mcp_call = mcp_bundle.call if mcp_bundle is not None else None
-    return ToolDispatcher(embed_fn=_embed_fn_for_index(client), mcp_call=mcp_call)
+    return ToolDispatcher(
+        embed_fn=_embed_fn_for_index(client),
+        mcp_call=mcp_call,
+        hub=hub if hub is not None else DomainHub(),
+    )
 
 
 def repl(session: ChatSession) -> int:
@@ -125,7 +231,7 @@ def repl(session: ChatSession) -> int:
 
 
 def _use_tui(args) -> bool:
-    if args.plain:
+    if args.plain or args.serve:
         return False
     return sys.stdin.isatty() and sys.stdout.isatty()
 
@@ -160,6 +266,7 @@ def main(argv=None) -> int:
     prompt = SYSTEM_PROMPT
     web_enabled = args.web
     startup_prompt = None
+    standing = None
     if not args.no_rules:
         try:
             roots = load_roots()
@@ -180,6 +287,9 @@ def main(argv=None) -> int:
             )
         if standing.run_at_start:
             startup_prompt = STARTUP_WEB_PROMPT
+    flags = flags_from_args(args, standing)
+    flags.web = web_enabled
+    flags.mcp_ollama_tools = mcp_ollama
     if web_enabled and WEB_WARNING not in notices:
         notices.append(WEB_WARNING)
     session = ChatSession(
@@ -190,8 +300,46 @@ def main(argv=None) -> int:
         mcp_tools=mcp_ollama,
         system_prompt=prompt,
         startup_prompt=startup_prompt,
+        flags=flags,
     )
+
+    def make_session() -> ChatSession:
+        return ChatSession(
+            client=client,
+            dispatcher=dispatcher,
+            web_enabled=web_enabled,
+            repo_enabled=not args.no_repo,
+            mcp_tools=mcp_ollama,
+            system_prompt=prompt,
+            flags=flags,
+        )
+
     try:
+        if args.serve:
+            try:
+                host = resolve_bind(args.bind)
+                html = load_ui_html()
+            except ServeError as exc:
+                print(exc, file=sys.stderr)
+                return 1
+            token = load_or_create_token(Path(args.token_file))
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            hub = SessionHub(make_session, prompt)
+            app = ServeApp(token, hub.ask, html)
+            for notice in notices:
+                print(notice)
+            print("gagoo {0} serve http://{1}:{2}/".format(__version__, host, args.port))
+            print("Bearer token (do not commit): {0}".format(token))
+            print(
+                "On iPhone (same Tailscale): open that URL, paste the token, "
+                "then Share → Add to Home Screen."
+            )
+            try:
+                run_server(host, args.port, app)
+            except KeyboardInterrupt:
+                print()
+                return 0
+            return 0
         if args.gui:
             from gagoo import run_gui
 

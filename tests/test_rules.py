@@ -113,6 +113,25 @@ def test_web_search_frontmatter_enables_web_and_startup(tmp_path):
     assert "web_search and fetch_url tools" in prompt
 
 
+def test_finance_and_assistant_frontmatter(tmp_path):
+    gagoo = tmp_path / "gagoo"
+    (gagoo / "rules").mkdir(parents=True)
+    (gagoo / "rules" / "life.gak").write_text(
+        "---\nalwaysApply: true\nfinance: true\nassistant: true\n---\n\n"
+        "Use query_spend for money. Use pantry_out when we are out of eggs.\n"
+    )
+    standing = load_standing_rules([], gagoo_root=gagoo)
+    assert standing.feature("finance") is True
+    assert standing.feature("kitchen") is True
+    from domains import ToolFlags
+
+    flags = ToolFlags()
+    standing.apply_to_flags(flags)
+    assert flags.finance is True
+    assert flags.memory is True
+    assert flags.kitchen is True
+
+
 def test_session_uses_composed_prompt():
     from session import ChatSession
 
