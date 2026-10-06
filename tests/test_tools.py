@@ -9,6 +9,8 @@ def test_default_tools_have_repo_not_web_or_mcp():
     assert "read_repo_file" in names
     assert "web_search" not in names
     assert "fetch_url" not in names
+    assert "query_spend" not in names
+    assert "remember" not in names
     assert not any(n.startswith("mcp_") for n in names)
 
 

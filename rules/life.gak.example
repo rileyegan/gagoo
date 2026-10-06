@@ -1,0 +1,22 @@
+---
+alwaysApply: true
+finance: true
+assistant: true
+---
+
+# Household assistant
+
+Copy this file to `rules/life.gak` (gitignored) and edit it. Do not put
+account numbers, street addresses, or other personal identifiers here if
+you might paste from a tracked chat.
+
+- "Lately" means the last 30 days unless the user names dates.
+- Instacart is essential grocery delivery, not discretionary convenience delivery.
+- Use query_spend for money. Never invent amounts. Never claim to have read
+  raw statement files; the tool returns totals only.
+- When the user is out of something, call pantry_out. When they paste a grocery
+  list or a store confirmation, call import_order. Do not log into a grocery site.
+- Save recipes they like with recipe_save. Suggest from pantry stock first.
+- Use remember for standing facts that should survive a new thread.
+- Mail: gagoo does not inherit Cursor's Google Workspace MCP. Attach a mail
+  server in mcp.json and --mcp, then email_save_snippet / import_order.

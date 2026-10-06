@@ -97,7 +97,7 @@ python3 index-repo.py
 # Falls back to a gagoo> line prompt if stdin is not a TTY.
 python3 chat.py
 
-# Print the VERSION file (gagoo 0.2.4)
+# Print the VERSION file (gagoo 0.3.0)
 python3 chat.py --version
 
 # Same UI, but enable web search and public URL fetch (query text leaves the machine)
@@ -109,12 +109,28 @@ python3 gagoo.py
 # Line-oriented prompt instead of the full-screen UI
 python3 chat.py --plain
 
+# Phone / Home Screen client (token printed at start; bind stays off the public internet)
+python3 chat.py --serve --web --bind 127.0.0.1
+# Same as: python3 serve.py --web --bind 127.0.0.1
+# On the tailnet, use --bind tailscale instead of 127.0.0.1
+cp rules/life.gak.example rules/life.gak
+
 # Stdio MCP servers from mcp.json (not Cursor in-app MCPs)
 cp mcp.example.json mcp.json
 python3 chat.py --mcp
 ```
 
 In the UI, the desktop window, or the REPL: `/help` lists commands, `/quit` exits, `/web on` and `/web off` toggle web search for that session. `ctrl+c` also quits the terminal UI.
+
+### iPhone (personal Home Screen app)
+
+1. `python3 chat.py --serve --web --bind tailscale` on the Mac (Ollama already running).
+2. Copy the bearer token it prints. It also lives in `.gagoo/serve-token` (gitignored).
+3. On the iPhone (same Tailscale), open `http://<mac-tailscale-ip>:8765/`, paste the token, then Share → Add to Home Screen.
+4. Optional household rules: `cp rules/life.gak.example rules/life.gak` (not committed).
+5. Always-on: `contrib/launchd/README.md`. Sleeping Mac: `contrib/pi-sidecar/README.md` (Wake-on-LAN proxy — do not run the 7B model on the Pi).
+
+`--serve` turns on memory, spend aggregates (`query_spend` via datastuff), pantry/recipes, and the other local stores (calendar, mail snippets, home checklists, health, sports wrapper, travel prefs). It does not bind `0.0.0.0`. Gmail stays a stdio MCP you attach in `mcp.json`; gagoo does not inherit Cursor's Workspace servers. Kroger/Mariano's public APIs cannot read real past orders — import grocery line items from chat or from mail confirmations via `import_order`.
 
 ## Tests
 
@@ -143,6 +159,7 @@ python3 repo_checks.py pii
 2. Copy `roots.example.json` to `roots.json` pointing at datastuff; `python3 index-repo.py`; ask about `run-pipeline.py`.
 3. A question about bank CSVs should not be answered from those files (they are not indexed).
 4. `python3 chat.py --web` once, then a session without `--web`.
+5. `python3 chat.py --serve --web --bind 127.0.0.1 --no-rules` — browser at http://127.0.0.1:8765/ accepts the printed token and replies.
 
 ## Version
 
@@ -154,6 +171,7 @@ python3 repo_checks.py pii
 - `statements/` and other gitignored paths are not indexed.
 - This repo does not vendor copies of other checkouts.
 - `--web` and `--mcp`: query/tool arguments can leave the machine.
+- `--serve` is token-auth and refuses `0.0.0.0`. Do not commit `.gagoo/` or `rules/life.gak`.
 - Do not commit `.index/`, `roots.json`, `mcp.json`, or model weights.
 - The `pii` CI job fails if tracked files look like they contain emails, phone numbers, SSNs, home-directory paths, or secrets.
 
@@ -161,13 +179,17 @@ python3 repo_checks.py pii
 
 | Path | Role |
 | --- | --- |
-| `chat.py` | Entry point: terminal UI (default), `--gui` window, or `--plain` REPL |
+| `chat.py` | Entry point: terminal UI (default), `--gui` window, `--plain` REPL, or `--serve` phone API |
+| `serve.py` | Token-auth HTTP API and session hub used by `--serve` |
+| `web/index.html` | Mobile Home Screen UI |
 | `tui.py` | Full-screen Textual UI |
 | `gagoo.py` | Desktop window (stdlib tkinter); `python3 gagoo.py` |
+| `wake_proxy.py` | Pi sidecar: Wake-on-LAN then reverse-proxy to the Mac |
 | `VERSION` | Release number (single `X.Y.Z` line) |
 | `CHANGELOG.md` | Table of changes (timestamp, type, notes, version, bumped) |
 | `repo_checks.py` | CI: `version` and `pii` checks |
 | `rules/*.gak` | Standing markdown; `alwaysApply: true` is required at session start |
+| `rules/life.gak.example` | Copy to gitignored `rules/life.gak` for household flags |
 | `session.py` | Shared slash commands and chat turn |
 | `index-repo.py` | Build `.index/` |
 | `roots.example.json` | Sample allowlist |

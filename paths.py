@@ -15,7 +15,26 @@ MCP_PATH = REPO_ROOT / "mcp.json"
 MCP_EXAMPLE_PATH = REPO_ROOT / "mcp.example.json"
 RULES_DIR_REL = "rules"
 INSTRUCTIONS_PATH = REPO_ROOT / RULES_DIR_REL / "instructions.gak"
+LIFE_GAK_PATH = REPO_ROOT / RULES_DIR_REL / "life.gak"
+LIFE_GAK_EXAMPLE_PATH = REPO_ROOT / RULES_DIR_REL / "life.gak.example"
 STANDING_RULES_MAX_CHARS = 100000
+
+# Gitignored local assistant state (transcripts, memory, domain stores, serve token).
+STATE_DIR = REPO_ROOT / ".gagoo"
+SESSIONS_DIR = STATE_DIR / "sessions"
+MEMORY_PATH = STATE_DIR / "memory.json"
+KITCHEN_PATH = STATE_DIR / "kitchen.json"
+CALENDAR_PATH = STATE_DIR / "calendar.json"
+EMAIL_PATH = STATE_DIR / "email.json"
+HOME_PATH = STATE_DIR / "home.json"
+HEALTH_PATH = STATE_DIR / "health.json"
+TRAVEL_PATH = STATE_DIR / "travel.json"
+SERVE_TOKEN_PATH = STATE_DIR / "serve-token"
+WEB_UI_PATH = REPO_ROOT / "web" / "index.html"
+DEFAULT_SERVE_PORT = 8765
+DEFAULT_SERVE_BIND = "127.0.0.1"
+SESSION_ID_MAX = 64
+SESSION_FILE_MAX_BYTES = 2 * 1024 * 1024
 
 DEFAULT_MODEL = "qwen2.5:7b"
 DEFAULT_EMBED_MODEL = "nomic-embed-text"
