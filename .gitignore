@@ -1,6 +1,9 @@
 # Local search index (chunk text + embeddings)
 .index/
 
+# Local chat threads (IDE). Do not commit transcripts.
+.chats/
+
 # Machine-specific allowlist of other git checkouts
 roots.json
 

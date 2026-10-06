@@ -59,7 +59,7 @@ def test_load_version_text_requires_one_line():
 
 
 def test_load_version_from_this_repo():
-    assert parse_semver(load_version()) == (0, 3, 0)
+    assert parse_semver(load_version()) == (0, 3, 1)
 
 
 def test_consistency_ok(tmp_path: Path):

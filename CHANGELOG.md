@@ -4,6 +4,8 @@ Each row is one change, newest first. **Type** is `added`, `changed`, `fixed`, `
 
 | Timestamp | Type | Notes | Version | Bumped |
 | --- | --- | --- | --- | --- |
+| 2026-10-06T13:03:00+01:00 | fixed | Clone URL test splits the SSH user so the PII scanner does not treat it as an email. | 0.3.1 | false |
+| 2026-09-16T21:57:00-05:00 | added | Desktop IDE: git-tracked file tree, editor with save, clone or open a checkout from File, and a list of local chats with separate Question and Answer cards. No Agent mode. | 0.3.1 | true |
 | 2026-09-15T12:44:00-05:00 | added | Phone client (`chat.py --serve`): token-auth HTTP API, Home Screen web UI, persisted sessions, long-term memory, opt-in `query_spend`, kitchen and other life-domain stores, and a Pi Wake-on-LAN sidecar. | 0.3.0 | true |
 | 2026-08-15T21:20:00-05:00 | fixed | GUI re-exec test accepts Python 3.11 `os.path.realpath(..., strict=)` so CI pytest passes. | 0.2.4 | true |
 | 2026-08-15T21:05:00-05:00 | fixed | PII test fixture splits the sample phone so the scanner does not flag the test file. | 0.2.3 | false |

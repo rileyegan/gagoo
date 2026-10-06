@@ -4,10 +4,13 @@ import functools
 import os
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
 
+import chats
 from paths import REPO_ROOT
 from session import ChatSession
 
@@ -32,7 +35,10 @@ class _FakeSession(ChatSession):
 
     def ask(self, user_text: str) -> str:
         self.asked.append(user_text)
-        return "pong: {0}".format(user_text)
+        self.messages.append({"role": "user", "content": user_text})
+        reply = "pong: {0}".format(user_text)
+        self.messages.append({"role": "assistant", "content": reply})
+        return reply
 
 
 @functools.lru_cache(maxsize=1)
@@ -97,12 +103,30 @@ def test_ensure_tk_python_reexecs_a_candidate(monkeypatch):
     assert called[0][1][2] == "--web"
 
 
-def _make_window(session, model="qwen2.5:7b", notices=None):
+def _make_window(
+    session,
+    model="qwen2.5:7b",
+    notices=None,
+    tmp_path=None,
+    repo_root=None,
+    roots_path=None,
+):
     if not _tk_window_works():
         pytest.skip("tkinter cannot open a window in this environment")
     from gagoo import GagooWindow
 
-    window = GagooWindow(session, model=model, notices=notices)
+    if tmp_path is None:
+        tmp_path = Path(tempfile.mkdtemp(prefix="gagoo-ide-"))
+    chats_dir = tmp_path / "chats"
+    window = GagooWindow(
+        session,
+        model=model,
+        notices=notices,
+        chats_dir=chats_dir,
+        roots_path=roots_path or (tmp_path / "roots.json"),
+        repo_root=repo_root or REPO_ROOT,
+        session_factory=_FakeSession,
+    )
     window.root.withdraw()
     window.root.update()
     return window
@@ -132,6 +156,7 @@ def test_gui_composes_prompt_and_status():
         assert "gagoo" in window.root.title()
         body = window.transcript_text()
         assert "Local model on this machine" in body
+        assert window.file_menu.entrycget(0, "label").startswith("Clone")
     finally:
         window.close()
 
@@ -144,9 +169,9 @@ def test_gui_sends_prompt_and_shows_reply():
         _wait_idle(window)
         assert session.asked == ["hi"]
         body = window.transcript_text()
-        assert "You" in body
+        assert "QUESTION" in body
         assert "hi" in body
-        assert "Gagoo" in body
+        assert "ANSWER" in body
         assert "pong: hi" in body
         assert "thinking" not in body.lower()
     finally:
@@ -163,7 +188,7 @@ def test_gui_startup_prompt_runs_without_user_input():
         _wait_idle(window)
         assert session.asked == ["do standing web task"]
         assert "web on" in window.status_text()
-        assert "You" not in window.transcript_text().splitlines()
+        assert "QUESTION" not in window.transcript_text().splitlines()
     finally:
         window.close()
 
@@ -183,3 +208,76 @@ def test_gui_quit_closes_window():
     window = _make_window(_FakeSession())
     window.submit("/quit")
     assert window._alive is False
+
+
+def test_gui_tree_lists_tracked_not_ignored(mini_repo, tmp_path):
+    window = _make_window(_FakeSession(), tmp_path=tmp_path, repo_root=mini_repo)
+    try:
+        texts = window.tree_item_texts()
+        assert "note.md" in texts
+        assert "secret.csv" not in texts
+        assert "statements" not in texts
+    finally:
+        window.close()
+
+
+def test_gui_open_and_save_file(mini_repo, tmp_path):
+    window = _make_window(_FakeSession(), tmp_path=tmp_path, repo_root=mini_repo)
+    try:
+        window.open_file(mini_repo.name, "note.md")
+        window.root.update()
+        body = window.editor.get("1.0", "end-1c")
+        assert "pipeline-widget-42" in body
+        window.editor.insert("end", "\nextra-from-ide\n")
+        window._on_editor_key()
+        window.save_editor()
+        saved = (mini_repo / "note.md").read_text(encoding="utf-8")
+        assert "extra-from-ide" in saved
+        assert "unmodified" in window.status_text()
+    finally:
+        window.close()
+
+
+def test_gui_new_chat_and_switch_restores_messages(tmp_path):
+    window = _make_window(_FakeSession(), tmp_path=tmp_path)
+    try:
+        window.submit("first question")
+        _wait_idle(window)
+        first_id = window._chat_id
+        window.new_chat()
+        window.root.update()
+        window.submit("second question")
+        _wait_idle(window)
+        assert "second question" in window.transcript_text()
+        assert "first question" not in window.transcript_text()
+        window.select_chat(first_id)
+        window.root.update()
+        body = window.transcript_text()
+        assert "first question" in body
+        assert "pong: first question" in body
+        rows = chats.list_chats(window.chats_dir)
+        assert len(rows) == 2
+    finally:
+        window.close()
+
+
+def test_gui_clone_into_adds_tree_root(mini_repo, tmp_path):
+    home = tmp_path / "gagoo"
+    home.mkdir()
+    dest_parent = tmp_path / "checkouts"
+    dest_parent.mkdir()
+    window = _make_window(
+        _FakeSession(),
+        tmp_path=tmp_path,
+        repo_root=home,
+        roots_path=tmp_path / "roots.json",
+    )
+    try:
+        window.clone_into(str(mini_repo), dest_parent)
+        window.root.update()
+        texts = window.tree_item_texts()
+        assert "mini" in texts
+        assert "note.md" in texts
+        assert "from clone" in window.transcript_text()
+    finally:
+        window.close()
