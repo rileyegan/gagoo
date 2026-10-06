@@ -72,7 +72,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--gui",
         action="store_true",
-        help="Open a desktop window (black chrome, dark grey transcript)",
+        help="Open the desktop IDE (file tree, editor, local chats)",
     )
     parser.add_argument(
         "--no-rules",

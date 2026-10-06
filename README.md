@@ -97,13 +97,14 @@ python3 index-repo.py
 # Falls back to a gagoo> line prompt if stdin is not a TTY.
 python3 chat.py
 
-# Print the VERSION file (gagoo 0.2.4)
+# Print the VERSION file (gagoo 0.3.0)
 python3 chat.py --version
 
 # Same UI, but enable web search and public URL fetch (query text leaves the machine)
 python3 chat.py --web
 
-# Desktop window: black chrome, question box, dark grey transcript
+# Desktop IDE: file tree, editor, clone/open a checkout, local chat list
+# File > Clone repository… contacts the git remote. Open existing checkout does not.
 python3 gagoo.py
 
 # Line-oriented prompt instead of the full-screen UI
@@ -114,7 +115,7 @@ cp mcp.example.json mcp.json
 python3 chat.py --mcp
 ```
 
-In the UI, the desktop window, or the REPL: `/help` lists commands, `/quit` exits, `/web on` and `/web off` toggle web search for that session. `ctrl+c` also quits the terminal UI.
+In the TUI, the IDE, or the REPL: `/help` lists commands, `/quit` exits, `/web on` and `/web off` toggle web search for that chat. `ctrl+c` also quits the terminal UI. In the IDE, **File > Clone repository…** runs `git clone` into a folder you pick (the URL leaves this machine) and adds that checkout to `roots.json`. **File > Open existing checkout…** only needs a local `.git` folder. Neither copies the project into this repo. The tree shows **git-tracked files only**. Chats are stored in `.chats/` (gitignored). The IDE is not Cursor Agent: it does not apply patches or edit the tree for you.
 
 ## Tests
 
@@ -139,10 +140,11 @@ python3 repo_checks.py pii
 
 ### Manual smoke (after Ollama is installed)
 
-1. `python3 chat.py` — terminal UI opens; model replies, no web/MCP. (`--plain` for the line prompt, `python3 gagoo.py` for the desktop window.)
-2. Copy `roots.example.json` to `roots.json` pointing at datastuff; `python3 index-repo.py`; ask about `run-pipeline.py`.
-3. A question about bank CSVs should not be answered from those files (they are not indexed).
-4. `python3 chat.py --web` once, then a session without `--web`.
+1. `python3 chat.py` — terminal UI opens; model replies, no web/MCP. (`--plain` for the line prompt, `python3 gagoo.py` for the IDE.)
+2. `python3 gagoo.py` — File > Open existing checkout (or Clone) adds a repo; click a tracked file; `cmd-s` saves; `[+]` starts another chat. Question and Answer stay in separate cards.
+3. Copy `roots.example.json` to `roots.json` pointing at datastuff; `python3 index-repo.py`; ask about `run-pipeline.py`.
+4. A question about bank CSVs should not be answered from those files (they are not indexed).
+5. `python3 chat.py --web` once, then a session without `--web`.
 
 ## Version
 
@@ -153,17 +155,19 @@ python3 repo_checks.py pii
 - Inference and the repo index stay on this machine.
 - `statements/` and other gitignored paths are not indexed.
 - This repo does not vendor copies of other checkouts.
-- `--web` and `--mcp`: query/tool arguments can leave the machine.
-- Do not commit `.index/`, `roots.json`, `mcp.json`, or model weights.
+- `--web`, `--mcp`, and **File > Clone repository…**: query/tool arguments or the git URL can leave the machine.
+- Do not commit `.index/`, `.chats/`, `roots.json`, `mcp.json`, or model weights.
 - The `pii` CI job fails if tracked files look like they contain emails, phone numbers, SSNs, home-directory paths, or secrets.
 
 ## Layout
 
 | Path | Role |
 | --- | --- |
-| `chat.py` | Entry point: terminal UI (default), `--gui` window, or `--plain` REPL |
+| `chat.py` | Entry point: terminal UI (default), `--gui` IDE, or `--plain` REPL |
 | `tui.py` | Full-screen Textual UI |
-| `gagoo.py` | Desktop window (stdlib tkinter); `python3 gagoo.py` |
+| `gagoo.py` | Desktop IDE (stdlib tkinter); `python3 gagoo.py` |
+| `workspace.py` | Tracked file tree, read/write, clone, open existing checkout |
+| `chats.py` | Local chat threads under `.chats/` |
 | `VERSION` | Release number (single `X.Y.Z` line) |
 | `CHANGELOG.md` | Table of changes (timestamp, type, notes, version, bumped) |
 | `repo_checks.py` | CI: `version` and `pii` checks |
