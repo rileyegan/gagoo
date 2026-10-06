@@ -19,6 +19,30 @@ from paths import (
     is_gak_rule_file,
 )
 
+FEATURE_KEYS = (
+    "finance",
+    "kitchen",
+    "assistant",
+    "memory",
+    "calendar",
+    "email",
+    "home",
+    "health",
+    "sports",
+    "travel",
+)
+
+ASSISTANT_FEATURES = (
+    "memory",
+    "kitchen",
+    "calendar",
+    "email",
+    "home",
+    "health",
+    "sports",
+    "travel",
+)
+
 
 class StandingRulesError(RuntimeError):
     """An alwaysApply rule could not be read; the session must not start."""
@@ -33,6 +57,7 @@ class StandingFile:
         always_apply: bool,
         web_search: bool = False,
         run_at_start: bool = False,
+        features: Optional[Dict[str, bool]] = None,
     ) -> None:
         self.repo_id = repo_id
         self.rel_path = rel_path
@@ -40,6 +65,7 @@ class StandingFile:
         self.always_apply = always_apply
         self.web_search = web_search
         self.run_at_start = run_at_start
+        self.features = dict(features or {})
 
     @property
     def label(self) -> str:
@@ -59,6 +85,22 @@ class StandingRules:
     @property
     def run_at_start(self) -> bool:
         return any(item.run_at_start for item in self.files)
+
+    def feature(self, key: str) -> bool:
+        if key != "finance" and any(item.features.get("assistant") for item in self.files):
+            if key in ASSISTANT_FEATURES:
+                return True
+        return any(item.features.get(key) for item in self.files)
+
+    def apply_to_flags(self, flags: Any) -> None:
+        """Turn on ToolFlags that standing .gak files requested."""
+        if self.feature("assistant") and hasattr(flags, "enable_assistant"):
+            flags.enable_assistant()
+        for key in FEATURE_KEYS:
+            if key == "assistant":
+                continue
+            if self.feature(key) and hasattr(flags, key):
+                setattr(flags, key, True)
 
     def summary(self) -> str:
         if not self.files:
@@ -175,6 +217,10 @@ def _parse_rule(repo_id: str, rel: str, raw: str) -> Optional[StandingFile]:
         )
     web = _bool_flag(meta, "webSearch", label, default=False)
     run = _bool_flag(meta, "runAtStart", label, default=False) or web
+    features = {}
+    for key in FEATURE_KEYS:
+        if key in meta:
+            features[key] = _bool_flag(meta, key, label, default=False)
     return StandingFile(
         repo_id,
         rel,
@@ -182,6 +228,7 @@ def _parse_rule(repo_id: str, rel: str, raw: str) -> Optional[StandingFile]:
         always_apply=True,
         web_search=web,
         run_at_start=run,
+        features=features,
     )
 
 
@@ -253,7 +300,9 @@ def compose_system_prompt(base: str, standing: StandingRules) -> str:
         "If a file has webSearch: true, the web_search and fetch_url tools "
         "are already on — you must call them; do not ask the user to enable "
         "a setting. Search snippets often lack numbers; fetch the forecast "
-        "URL. Cursor `.mdc` rules are not used.",
+        "URL. Cursor `.mdc` rules are not used. "
+        "If a file sets finance, kitchen, assistant, or other domain flags, "
+        "those tools are already on — use them; do not claim you lack them.",
         "",
     ]
     for item in standing.files:

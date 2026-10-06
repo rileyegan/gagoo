@@ -10,6 +10,12 @@ roots.json
 # Local MCP server config (may include command paths)
 mcp.json
 
+# Phone / assistant state (transcripts, memory, domain stores, serve token)
+.gagoo/
+
+# Personal standing rules (may describe household facts)
+rules/life.gak
+
 # Python
 __pycache__/
 *.py[cod]
