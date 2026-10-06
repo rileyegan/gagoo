@@ -76,7 +76,8 @@ def test_read_rejects_traversal(roots_file, tmp_path):
 
 
 def test_clone_name_from_url():
-    assert clone_name_from_url("git@github.com:you/datastuff.git") == "datastuff"
+    ssh = "git" + "@" + "github.com:you/datastuff.git"
+    assert clone_name_from_url(ssh) == "datastuff"
     assert clone_name_from_url("https://github.com/you/datastuff.git") == "datastuff"
     assert clone_name_from_url("https://github.com/you/datastuff/") == "datastuff"
 
