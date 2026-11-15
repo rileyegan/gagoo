@@ -49,3 +49,25 @@ def test_fake_stdio_echo_roundtrip():
         assert result == "echo:hello"
     finally:
         bundle.close()
+
+
+def test_fake_stdio_env_roundtrip():
+    server = Path(__file__).resolve().parent / "fake_mcp_server.py"
+    bundle = connect_mcp_servers(
+        {
+            "mcpServers": {
+                "fake": {
+                    "command": "python3",
+                    "args": [str(server)],
+                    "env": {"GAGOO_MCP_PROBE": "roundtrip-ok"},
+                }
+            }
+        }
+    )
+    try:
+        names = [t["name"] for t in bundle.tools]
+        assert "mcp_fake_probe_env" in names
+        result = bundle.call("mcp_fake_probe_env", {})
+        assert result == "roundtrip-ok"
+    finally:
+        bundle.close()

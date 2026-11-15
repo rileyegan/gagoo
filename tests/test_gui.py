@@ -154,6 +154,11 @@ def test_gui_composes_prompt_and_status():
         assert "qwen2.5:7b" in window.header_text()
         assert "gagoo" in window.header_text()
         assert "gagoo" in window.root.title()
+        assert window.new_chat_btn.cget("text") == "New Chat"
+        assert window.terminal.winfo_exists()
+        assert window.prompt.cget("bg") == "#f1b873"
+        assert window.prompt.cget("fg") == "#30598a"
+        assert window.editor_pane.grid_info() == {}
         body = window.transcript_text()
         assert "Local model on this machine" in body
         assert window.file_menu.entrycget(0, "label").startswith("Clone")
@@ -226,6 +231,7 @@ def test_gui_open_and_save_file(mini_repo, tmp_path):
     try:
         window.open_file(mini_repo.name, "note.md")
         window.root.update()
+        assert window.editor_pane.grid_info()
         body = window.editor.get("1.0", "end-1c")
         assert "pipeline-widget-42" in body
         window.editor.insert("end", "\nextra-from-ide\n")

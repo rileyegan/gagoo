@@ -4,7 +4,17 @@ from pathlib import Path
 
 import pytest
 
-from chats import ChatError, create, delete, list_chats, load, save, title_from_messages
+from chats import (
+    ChatError,
+    create,
+    delete,
+    list_chats,
+    load,
+    load_windows,
+    save,
+    save_windows,
+    title_from_messages,
+)
 
 
 def test_title_from_first_user_line():
@@ -42,5 +52,34 @@ def test_create_list_load_save_delete(tmp_path: Path):
         load(first["id"], store)
 
 
+def test_save_keeps_the_time_the_chat_was_opened(tmp_path: Path):
+    store = tmp_path / "chats"
+    first = create(store, messages=[{"role": "user", "content": "hello"}])
+    opened = first["created_at"]
+    first["messages"].append({"role": "assistant", "content": "hi"})
+    save(first, store)
+    assert load(first["id"], store)["created_at"] == opened
+
+
 def test_list_empty_dir(tmp_path: Path):
     assert list_chats(tmp_path / "missing") == []
+
+
+def test_windows_round_trip_is_not_a_chat(tmp_path: Path):
+    store = tmp_path / "chats"
+    first = create(store, messages=[{"role": "user", "content": "keep me"}])
+    save_windows([first["id"], "missing"], first["id"], store)
+    state = load_windows(store)
+    assert state["open_ids"] == [first["id"], "missing"]
+    assert state["active_id"] == first["id"]
+    assert [row["id"] for row in list_chats(store)] == [first["id"]]
+    save_windows([], "", store)
+    assert load_windows(store)["open_ids"] == []
+
+
+def test_load_windows_missing_or_broken(tmp_path: Path):
+    assert load_windows(tmp_path / "missing")["open_ids"] == []
+    store = tmp_path / "chats"
+    store.mkdir()
+    (store / "windows.json").write_text("{", encoding="utf-8")
+    assert load_windows(store)["open_ids"] == []

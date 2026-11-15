@@ -94,17 +94,19 @@ cp roots.example.json roots.json
 python3 index-repo.py
 
 # Full-screen terminal UI (transcript + boxed prompt, like Claude Code).
-# Falls back to a gagoo> line prompt if stdin is not a TTY.
+# Each open chat is a tab. ctrl+n opens another, ctrl+w closes the tab
+# (the transcript stays in .chats/), ctrl+o reopens a closed chat.
+# A reply still running keeps its tab. Falls back to a gagoo> prompt if not a TTY.
 python3 chat.py
 
-# Print the VERSION file (gagoo 0.3.1)
+# Print the VERSION file (gagoo 0.3.11)
 python3 chat.py --version
 
 # Same UI, but enable web search and public URL fetch (query text leaves the machine)
 python3 chat.py --web
 
-# Desktop IDE: file tree, editor, clone/open a checkout, local chat list
-# File > Clone repository… contacts the git remote. Open existing checkout does not.
+# Desktop app: its own window, file tree on the left, terminal on the right.
+# Qt draws it. Tk on this Mac cannot. This does not open a browser.
 python3 gagoo.py
 
 # Line-oriented prompt instead of the full-screen UI
@@ -121,7 +123,7 @@ cp mcp.example.json mcp.json
 python3 chat.py --mcp
 ```
 
-In the TUI, the IDE, or the REPL: `/help` lists commands, `/quit` exits, `/web on` and `/web off` toggle web search for that chat. `ctrl+c` also quits the terminal UI. In the IDE, **File > Clone repository…** runs `git clone` into a folder you pick (the URL leaves this machine) and adds that checkout to `roots.json`. **File > Open existing checkout…** only needs a local `.git` folder. Neither copies the project into this repo. The tree shows **git-tracked files only**. Chats are stored in `.chats/` (gitignored). The IDE is not Cursor Agent: it does not apply patches or edit the tree for you.
+In the TUI, the IDE, or the REPL: `/help` lists commands, `/quit` exits, `/web on` and `/web off` toggle web search for that chat. `ctrl+c` also quits the terminal UI. In the terminal UI, `/new` (`ctrl+n`) opens another agent window, `/close` (`ctrl+w`) closes the current window and keeps that chat on disk, and `/history` (`ctrl+o`) reopens a closed one. Open windows are restored the next time you start the TUI. A chat that is still replying stays in its window while you start another. A standing webSearch task still runs at startup, in its own tab when another chat is already open. In the IDE, **File > Clone repository…** runs `git clone` into a folder you pick (the URL leaves this machine) and adds that checkout to `roots.json`. **File > Open existing checkout…** only needs a local `.git` folder. Neither copies the project into this repo. The tree shows **git-tracked files only**. Chats from the terminal UI and the IDE are stored in `.chats/` (gitignored). Closing a terminal tab leaves that file in place. The IDE is not Cursor Agent: it does not apply patches or edit the tree for you.
 
 ### iPhone (personal Home Screen app)
 
@@ -156,8 +158,8 @@ python3 repo_checks.py pii
 
 ### Manual smoke (after Ollama is installed)
 
-1. `python3 chat.py` — terminal UI opens; model replies, no web/MCP. (`--plain` for the line prompt, `python3 gagoo.py` for the IDE.)
-2. `python3 gagoo.py` — File > Open existing checkout (or Clone) adds a repo; click a tracked file; `cmd-s` saves; `[+]` starts another chat. Question and Answer stay in separate cards.
+1. `python3 chat.py` — terminal UI opens; model replies, no web/MCP. `ctrl+n` starts another chat while the first tab keeps its transcript. (`--plain` for the line prompt, `python3 gagoo.py` for the IDE.)
+2. `python3 gagoo.py` — a desktop window opens (not a browser). Sky sidebar, cream terminal, peach box at the bottom. Type there and press Return. New Chat adds a thread at the bottom of the list. The Order by box sorts that list by opened, name, or updated. Right-click a row to rename it or copy its chat id. × closes that chat. Click a tracked file to edit it. The model is Ollama at `127.0.0.1:11434`.
 3. Copy `roots.example.json` to `roots.json` pointing at datastuff; `python3 index-repo.py`; ask about `run-pipeline.py`.
 4. A question about bank CSVs should not be answered from those files (they are not indexed).
 5. `python3 chat.py --web` once, then a session without `--web`.
@@ -184,8 +186,10 @@ python3 repo_checks.py pii
 | `chat.py` | Entry point: terminal UI (default), `--gui` IDE, `--plain` REPL, or `--serve` phone API |
 | `serve.py` | Token-auth HTTP API and session hub used by `--serve` |
 | `web/index.html` | Mobile Home Screen UI |
-| `tui.py` | Full-screen Textual UI |
-| `gagoo.py` | Desktop IDE (stdlib tkinter); `python3 gagoo.py` |
+| `tui.py` | Full-screen Textual UI with one tab per open chat |
+| `gagoo.py` | Starts the desktop app; `python3 gagoo.py` |
+| `desktop_qt.py` | That window (Qt). File tree left, terminal right, Bluey party palette |
+| `desktop.py` | Chat, file tree, and editor state for the window |
 | `workspace.py` | Tracked file tree, read/write, clone, open existing checkout |
 | `chats.py` | Local chat threads under `.chats/` |
 | `wake_proxy.py` | Pi sidecar: Wake-on-LAN then reverse-proxy to the Mac |

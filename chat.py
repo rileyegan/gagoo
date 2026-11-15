@@ -90,7 +90,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--gui",
         action="store_true",
-        help="Open the desktop IDE (file tree, editor, local chats)",
+        help="Open the desktop app (its own window: file tree and terminal)",
     )
     parser.add_argument(
         "--no-rules",
@@ -238,10 +238,6 @@ def _use_tui(args) -> bool:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    if args.gui:
-        from gagoo import ensure_tk_python
-
-        ensure_tk_python()
     notices: List[str] = []
     mcp_bundle: Optional[McpBundle] = None
     mcp_ollama: List = []
@@ -300,7 +296,7 @@ def main(argv=None) -> int:
         mcp_tools=mcp_ollama,
         system_prompt=prompt,
         startup_prompt=startup_prompt,
-        flags=flags,
+        flags=flags.copy(),
     )
 
     def make_session() -> ChatSession:
@@ -311,7 +307,7 @@ def main(argv=None) -> int:
             repo_enabled=not args.no_repo,
             mcp_tools=mcp_ollama,
             system_prompt=prompt,
-            flags=flags,
+            flags=flags.copy(),
         )
 
     try:
@@ -347,7 +343,12 @@ def main(argv=None) -> int:
         if _use_tui(args):
             from tui import run_tui
 
-            return run_tui(session, args.model, notices=notices)
+            return run_tui(
+                session,
+                args.model,
+                notices=notices,
+                session_factory=make_session,
+            )
         for notice in notices:
             print(notice)
         if session.startup_prompt:

@@ -1,4 +1,4 @@
-"""Desktop IDE for gagoo: file tree, editor, and local chat threads."""
+"""Desktop IDE for gagoo: file tree on the left, agent terminal on the right."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ if __name__ == "__main__":
     ensure_tk_python()
 
 import chats
-from paths import CHATS_DIR, REPO_ROOT, ROOTS_PATH
+from paths import CHATS_DIR, OLLAMA_HOST, REPO_ROOT, ROOTS_PATH
 from session import HELP_TEXT, ChatSession
 from version import __version__
 from workspace import (
@@ -91,22 +91,46 @@ from workspace import (
     write_workspace_file,
 )
 
-# Same palette as tui.py so the window matches the terminal UI.
-SCREEN = "#1a1b26"
-HEADER_BG = "#16161e"
-HEADER_FG = "#c0caf5"
-USER_BG = "#24283b"
-ASSISTANT_BG = "#1f2335"
-SYSTEM_FG = "#565f89"
-PROMPT_BORDER = "#7aa2f7"
-PROMPT_BORDER_FOCUS = "#7dcfff"
-ANSWER_BORDER = "#9ece6a"
+# Bluey party palette. Text stays navy on cream, sky, or peach.
+# macOS Tk 8.5 draws text in black, so a dark background hides it.
+# https://www.color-hex.com/color-palette/98219
+NAVY = "#30598a"
+SKY = "#72bfed"
+CREAM = "#e4dcbd"
+PEACH = "#f1b873"
+ORANGE = "#e27a37"
+SCREEN = CREAM
+HEADER_BG = SKY
+HEADER_FG = NAVY
+USER_BG = PEACH
+SYSTEM_FG = ORANGE
+PROMPT_BORDER = ORANGE
+PROMPT_BORDER_FOCUS = NAVY
 PLACEHOLDER = "Message gagoo…  (/help for commands)"
-EDITOR_HINT = "Open a file from the tree, or File > Clone repository…"
+EDITOR_HINT = "Click a file in the tree to edit it here."
+TERMINAL_HINT = (
+    "Type in the terminal and press Return. "
+    "The model is Ollama at {0}. "
+    "This window does not start the phone server "
+    "(that is a separate python3 chat.py --serve)."
+).format(OLLAMA_HOST)
 CLONE_NOTICE = (
     "This contacts the git remote. The URL leaves this machine. "
     "The clone is not copied into the gagoo repo."
 )
+
+
+def _prefer_light_appearance() -> None:
+    """Use light Aqua so Tk does not paint black text on a dark window."""
+    if sys.platform != "darwin":
+        return
+    try:
+        from AppKit import NSAppearance, NSApplication
+    except ImportError:
+        return
+    NSApplication.sharedApplication().setAppearance_(
+        NSAppearance.appearanceNamed_("NSAppearanceNameAqua")
+    )
 
 
 def _load_tk():
@@ -145,7 +169,6 @@ class GagooWindow:
         self._pending: Optional[tuple] = None
         self._pending_lock = threading.Lock()
         self._items: List[Tuple[str, str]] = []
-        self._card_bodies: List[Any] = []
         self._thinking = False
         self._chat_id = ""
         self._file: Optional[Tuple[str, str]] = None
@@ -153,6 +176,7 @@ class GagooWindow:
         self._editor_locked = True
         self._dirty = False
         os.environ.setdefault("TK_SILENCE_DEPRECATION", "1")
+        _prefer_light_appearance()
         self.root = self.tk.Tk()
         self.root.title("gagoo")
         self.root.configure(bg=SCREEN)
@@ -204,6 +228,13 @@ class GagooWindow:
         self._body_font = self.tkfont.Font(family=family, size=14)
         self._label_font = self.tkfont.Font(family=family, size=12, weight="bold")
         self._small_font = self.tkfont.Font(family=family, size=12)
+        mono = "Menlo"
+        try:
+            if mono not in self.tkfont.families():
+                mono = "Courier"
+        except self.tk.TclError:
+            mono = "Courier"
+        self._mono_font = self.tkfont.Font(family=mono, size=13)
 
     def _build(self) -> None:
         tk = self.tk
@@ -222,32 +253,23 @@ class GagooWindow:
         self.header.grid(row=0, column=0, sticky="ew")
         self._refresh_header()
 
-        panes = tk.PanedWindow(
-            self.root,
-            orient=tk.HORIZONTAL,
-            bg=SCREEN,
-            sashwidth=6,
-            bd=0,
-            sashrelief="flat",
-        )
-        panes.grid(row=1, column=0, sticky="nsew")
-        self.panes = panes
-
-        tree_col = tk.Frame(panes, bg=HEADER_BG)
-        editor_col = tk.Frame(panes, bg=SCREEN)
-        chat_col = tk.Frame(panes, bg=HEADER_BG)
-        panes.add(tree_col, minsize=160, width=220)
-        panes.add(editor_col, minsize=240, width=460)
-        panes.add(chat_col, minsize=260, width=360)
-        self._build_tree(tree_col)
-        self._build_editor(editor_col)
-        self._build_chat(chat_col)
+        body = tk.Frame(self.root, bg=SCREEN)
+        body.grid(row=1, column=0, sticky="nsew")
+        body.grid_rowconfigure(0, weight=1)
+        body.grid_columnconfigure(0, minsize=280, weight=0)
+        body.grid_columnconfigure(1, weight=1)
+        sidebar = tk.Frame(body, bg=HEADER_BG)
+        main = tk.Frame(body, bg=SCREEN)
+        sidebar.grid(row=0, column=0, sticky="nsew")
+        main.grid(row=0, column=1, sticky="nsew")
+        self._build_sidebar(sidebar)
+        self._build_main(main)
 
         self.status = self._readout(
             self.root,
             height=1,
-            bg=HEADER_BG,
-            fg=SYSTEM_FG,
+            bg=PEACH,
+            fg=NAVY,
             font=self._small_font,
             padx=12,
             pady=6,
@@ -256,6 +278,8 @@ class GagooWindow:
         self._refresh_status()
         self.root.bind("<Command-s>", self._on_save_key)
         self.root.bind("<Control-s>", self._on_save_key)
+        self.root.bind("<Command-n>", lambda _e: self.new_chat())
+        self.root.bind("<Control-n>", lambda _e: self.new_chat())
         self.root.bind("<Shift-Command-c>", lambda _e: self.open_clone_dialog())
         self.root.bind("<Control-Shift-c>", lambda _e: self.open_clone_dialog())
 
@@ -280,34 +304,70 @@ class GagooWindow:
         file_menu.add_separator()
         file_menu.add_command(label="Quit", command=self.close, accelerator="Cmd-Q")
         menubar.add_cascade(label="File", menu=file_menu)
+        chat_menu = self.tk.Menu(menubar, tearoff=0)
+        chat_menu.add_command(
+            label="New Chat",
+            command=self.new_chat,
+            accelerator="Cmd-N",
+        )
+        menubar.add_cascade(label="Chat", menu=chat_menu)
         help_menu = self.tk.Menu(menubar, tearoff=0)
         help_menu.add_command(label="Commands…", command=self._show_help)
         menubar.add_cascade(label="Help", menu=help_menu)
         self.root.config(menu=menubar)
         self.file_menu = file_menu
 
-    def _build_tree(self, parent) -> None:
-        tk = self.tk
-        parent.grid_rowconfigure(1, weight=1)
-        parent.grid_columnconfigure(0, weight=1)
-        label = tk.Label(
+    def _section_label(self, parent, text: str):
+        return self.tk.Label(
             parent,
-            text="WORKSPACE",
+            text=text,
             bg=HEADER_BG,
-            fg=SYSTEM_FG,
+            fg=HEADER_FG,
             font=self._label_font,
             anchor="w",
         )
-        label.grid(row=0, column=0, sticky="ew", padx=10, pady=(8, 4))
+
+    def _build_sidebar(self, parent) -> None:
+        tk = self.tk
+        parent.grid_columnconfigure(0, weight=1)
+        parent.grid_rowconfigure(4, weight=1)
+        self.new_chat_btn = tk.Button(
+            parent,
+            text="New Chat",
+            command=self.new_chat,
+            highlightbackground=HEADER_BG,
+        )
+        self.new_chat_btn.grid(row=0, column=0, columnspan=2, sticky="ew", padx=8, pady=(8, 4))
+        self._section_label(parent, "CHATS").grid(
+            row=1, column=0, sticky="ew", padx=10, pady=(4, 2)
+        )
+        self.chat_list = tk.Listbox(
+            parent,
+            bg=CREAM,
+            fg=NAVY,
+            selectbackground=PEACH,
+            selectforeground=NAVY,
+            relief="flat",
+            highlightthickness=0,
+            height=6,
+            font=self._small_font,
+            exportselection=False,
+            activestyle="none",
+        )
+        self.chat_list.grid(row=2, column=0, columnspan=2, sticky="ew", padx=8)
+        self.chat_list.bind("<<ListboxSelect>>", self._on_chat_select)
+        self._section_label(parent, "FILES").grid(
+            row=3, column=0, sticky="ew", padx=10, pady=(10, 2)
+        )
         self._style_tree()
         self.tree = self.ttk.Treeview(parent, show="tree", selectmode="browse")
         scroll = tk.Scrollbar(parent, command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.grid(row=1, column=0, sticky="nsew")
-        scroll.grid(row=1, column=1, sticky="ns")
+        self.tree.grid(row=4, column=0, sticky="nsew", padx=(4, 0))
+        scroll.grid(row=4, column=1, sticky="ns")
         self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
         buttons = tk.Frame(parent, bg=HEADER_BG)
-        buttons.grid(row=2, column=0, columnspan=2, sticky="ew", padx=8, pady=8)
+        buttons.grid(row=5, column=0, columnspan=2, sticky="ew", padx=8, pady=8)
         tk.Button(
             buttons,
             text="Clone repo…",
@@ -329,42 +389,72 @@ class GagooWindow:
                 style.theme_use("clam")
             style.configure(
                 "Treeview",
-                background=SCREEN,
-                fieldbackground=SCREEN,
-                foreground=HEADER_FG,
+                background=CREAM,
+                fieldbackground=CREAM,
+                foreground=NAVY,
                 borderwidth=0,
+                rowheight=22,
             )
-            style.map("Treeview", background=[("selected", USER_BG)])
+            style.map(
+                "Treeview",
+                background=[("selected", PEACH)],
+                foreground=[("selected", NAVY)],
+            )
         except self.tk.TclError:
             pass
+
+    def _build_main(self, parent) -> None:
+        parent.grid_columnconfigure(0, weight=1)
+        parent.grid_rowconfigure(0, weight=2)
+        parent.grid_rowconfigure(1, weight=3)
+        self.editor_pane = self.tk.Frame(parent, bg=SCREEN)
+        self.editor_pane.grid(row=0, column=0, sticky="nsew")
+        self._build_editor(self.editor_pane)
+        self.terminal_pane = self.tk.Frame(parent, bg=SCREEN)
+        self.terminal_pane.grid(row=1, column=0, sticky="nsew")
+        self._build_terminal(self.terminal_pane)
+
+    def _set_editor_visible(self, visible: bool) -> None:
+        if visible:
+            self.editor_pane.grid(row=0, column=0, sticky="nsew")
+        else:
+            self.editor_pane.grid_remove()
 
     def _build_editor(self, parent) -> None:
         tk = self.tk
         parent.grid_rowconfigure(1, weight=1)
         parent.grid_columnconfigure(0, weight=1)
+        head = tk.Frame(parent, bg=SCREEN)
+        head.grid(row=0, column=0, columnspan=2, sticky="ew")
         self.editor_title = tk.Label(
-            parent,
+            head,
             text="",
             bg=SCREEN,
-            fg=SYSTEM_FG,
+            fg=HEADER_FG,
             font=self._label_font,
             anchor="w",
         )
-        self.editor_title.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 0))
+        self.editor_title.pack(side="left", fill="x", expand=True, padx=12, pady=(8, 0))
+        tk.Button(
+            head,
+            text="Close",
+            command=self._close_editor,
+            highlightbackground=SCREEN,
+        ).pack(side="right", padx=8, pady=(6, 0))
         self.editor = tk.Text(
             parent,
-            bg=SCREEN,
-            fg=SYSTEM_FG,
-            insertbackground=HEADER_FG,
-            selectbackground="#3b4261",
-            selectforeground=HEADER_FG,
+            bg=CREAM,
+            fg=NAVY,
+            insertbackground=NAVY,
+            selectbackground=SKY,
+            selectforeground=NAVY,
             relief="flat",
             borderwidth=0,
             highlightthickness=0,
             wrap="none",
             padx=14,
             pady=12,
-            font=self._body_font,
+            font=self._mono_font,
             undo=True,
         )
         scroll = tk.Scrollbar(parent, command=self.editor.yview)
@@ -374,99 +464,84 @@ class GagooWindow:
         self.editor.bind("<KeyRelease>", self._on_editor_key)
         self._show_editor_hint()
 
-    def _build_chat(self, parent) -> None:
+    def _build_terminal(self, parent) -> None:
         tk = self.tk
-        parent.grid_rowconfigure(2, weight=1)
+        parent.grid_rowconfigure(1, weight=1)
         parent.grid_columnconfigure(0, weight=1)
-        head = tk.Frame(parent, bg=HEADER_BG)
-        head.grid(row=0, column=0, sticky="ew", padx=8, pady=(8, 4))
-        head.grid_columnconfigure(0, weight=1)
-        tk.Label(
-            head,
-            text="CHATS",
-            bg=HEADER_BG,
-            fg=SYSTEM_FG,
-            font=self._label_font,
-            anchor="w",
-        ).grid(row=0, column=0, sticky="w")
-        tk.Button(
-            head,
-            text="+",
-            command=self.new_chat,
-            width=2,
-            highlightbackground=HEADER_BG,
-        ).grid(row=0, column=1, sticky="e")
-        self.chat_list = tk.Listbox(
+        self._section_label(parent, "TERMINAL").grid(
+            row=0, column=0, sticky="ew", padx=12, pady=(8, 4)
+        )
+        self.terminal = tk.Text(
             parent,
-            bg=SCREEN,
-            fg=HEADER_FG,
-            selectbackground=USER_BG,
-            selectforeground=HEADER_FG,
-            relief="flat",
-            highlightthickness=0,
-            height=4,
-            font=self._small_font,
-            exportselection=False,
-        )
-        self.chat_list.grid(row=1, column=0, sticky="ew", padx=8)
-        self.chat_list.bind("<<ListboxSelect>>", self._on_chat_select)
-
-        stack_wrap = tk.Frame(parent, bg=SCREEN)
-        stack_wrap.grid(row=2, column=0, sticky="nsew")
-        stack_wrap.grid_rowconfigure(0, weight=1)
-        stack_wrap.grid_columnconfigure(0, weight=1)
-        self.card_canvas = tk.Canvas(
-            stack_wrap, bg=SCREEN, highlightthickness=0, borderwidth=0
-        )
-        card_scroll = tk.Scrollbar(stack_wrap, command=self.card_canvas.yview)
-        self.card_inner = tk.Frame(self.card_canvas, bg=SCREEN)
-        self._card_window = self.card_canvas.create_window(
-            (0, 0), window=self.card_inner, anchor="nw"
-        )
-        self.card_canvas.configure(yscrollcommand=card_scroll.set)
-        self.card_canvas.grid(row=0, column=0, sticky="nsew")
-        card_scroll.grid(row=0, column=1, sticky="ns")
-        self.card_inner.bind("<Configure>", self._on_card_inner_configure)
-        self.card_canvas.bind("<Configure>", self._on_card_canvas_configure)
-
-        ask = tk.Frame(parent, bg=HEADER_BG)
-        ask.grid(row=3, column=0, sticky="ew")
-        ask.grid_columnconfigure(0, weight=1)
-        tk.Label(
-            ask,
-            text="ASK",
-            bg=HEADER_BG,
-            fg=SYSTEM_FG,
-            font=self._label_font,
-            anchor="w",
-        ).grid(row=0, column=0, sticky="w", padx=10, pady=(8, 0))
-        self.box = tk.Frame(
-            ask,
-            bg=USER_BG,
-            highlightbackground=PROMPT_BORDER,
-            highlightcolor=PROMPT_BORDER_FOCUS,
-            highlightthickness=2,
-            bd=0,
-        )
-        self.box.grid(row=1, column=0, sticky="ew", padx=10, pady=(4, 8))
-        self.prompt = tk.Text(
-            self.box,
-            height=3,
-            bg=USER_BG,
-            fg=HEADER_FG,
-            insertbackground=HEADER_FG,
+            bg=CREAM,
+            fg=NAVY,
+            insertbackground=NAVY,
+            selectbackground=SKY,
+            selectforeground=NAVY,
             relief="flat",
             borderwidth=0,
             highlightthickness=0,
             wrap="word",
-            padx=10,
+            padx=14,
             pady=8,
-            font=self._body_font,
+            font=self._mono_font,
+            undo=False,
+            cursor="arrow",
+        )
+        self.terminal.tag_configure("prompt", foreground=ORANGE)
+        self.terminal.tag_configure("you", foreground=NAVY)
+        self.terminal.tag_configure("gagoo", foreground=NAVY)
+        self.terminal.tag_configure("system", foreground=ORANGE)
+        scroll = tk.Scrollbar(parent, command=self.terminal.yview)
+        self.terminal.configure(yscrollcommand=scroll.set)
+        self.terminal.grid(row=1, column=0, sticky="nsew")
+        scroll.grid(row=1, column=1, sticky="ns")
+        self.terminal.bind("<Key>", self._readonly_key)
+
+        ask = tk.Frame(parent, bg=SCREEN)
+        ask.grid(row=2, column=0, columnspan=2, sticky="ew", padx=10, pady=(4, 10))
+        ask.grid_columnconfigure(1, weight=1)
+        self.box = tk.Frame(ask, bg=ORANGE)
+        self.box.grid(row=0, column=0, columnspan=2, sticky="ew")
+        inner = tk.Frame(self.box, bg=PEACH)
+        inner.pack(fill="both", expand=True, padx=4, pady=4)
+        inner.grid_columnconfigure(1, weight=1)
+        tk.Label(
+            inner,
+            text="gagoo>",
+            bg=PEACH,
+            fg=NAVY,
+            font=self._mono_font,
+        ).grid(row=0, column=0, sticky="nw", padx=(8, 0), pady=8)
+        self.prompt = tk.Text(
+            inner,
+            height=4,
+            bg=PEACH,
+            fg=NAVY,
+            insertbackground=NAVY,
+            selectbackground=SKY,
+            selectforeground=NAVY,
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
+            wrap="word",
+            padx=8,
+            pady=8,
+            font=self._mono_font,
             undo=False,
         )
-        self.prompt.pack(fill="x")
+        self.prompt.grid(row=0, column=1, sticky="ew")
+        self.prompt.tag_configure("input", foreground=NAVY)
+        self.send_btn = tk.Button(
+            inner,
+            text="Send",
+            command=self.submit,
+            highlightbackground=PEACH,
+        )
+        self.send_btn.grid(row=0, column=2, sticky="ne", padx=8, pady=8)
         self.prompt.bind("<Return>", self._on_return)
         self.prompt.bind("<Key>", self._on_key)
+        self.prompt.bind("<KeyRelease>", self._paint_prompt)
         self.prompt.bind("<FocusIn>", self._on_focus_in)
         self.prompt.bind("<FocusOut>", self._on_focus_out)
         self.prompt.bind("<Command-q>", lambda _e: self.close())
@@ -535,6 +610,7 @@ class GagooWindow:
         kind, notice = file_open_kind(full) if full.is_file() else ("missing", "Not a file.")
         self._file = (repo_id, rel_path)
         self.editor_title.configure(text=rel_path, fg=HEADER_FG)
+        self._set_editor_visible(True)
         if kind != "text":
             self._set_editor_text(notice, locked=True)
             self._dirty = False
@@ -575,11 +651,17 @@ class GagooWindow:
         if locked:
             self.editor.configure(state="disabled")
 
+    def _close_editor(self) -> None:
+        if self._dirty:
+            self.save_editor()
+        self._show_editor_hint()
+
     def _show_editor_hint(self) -> None:
         self._file = None
         self.editor_title.configure(text="", fg=SYSTEM_FG)
         self._set_editor_text(EDITOR_HINT, locked=True)
         self._dirty = False
+        self._set_editor_visible(False)
 
     def _on_editor_key(self, _event: Any = None) -> None:
         if self._editor_locked or self._file is None:
@@ -711,7 +793,7 @@ class GagooWindow:
         )
         self._chat_id = record["id"]
         self._items = []
-        self._render_cards()
+        self._show_intro()
         self._refresh_chat_list()
         self._refresh_status()
 
@@ -790,6 +872,7 @@ class GagooWindow:
                     "or you type /web on.",
                 )
             )
+        self._items.append(("system", TERMINAL_HINT))
         for notice in self.notices:
             self._items.append(("system", notice))
         self._render_cards()
@@ -830,7 +913,13 @@ class GagooWindow:
         self.root.title("gagoo" + extra)
 
     def _status_text(self) -> str:
-        bits = [self.session.status_line(), "enter send", "cmd-s save"]
+        bits = [
+            self.session.status_line(),
+            "ollama {0}".format(OLLAMA_HOST),
+            "phone server off",
+            "enter send",
+            "cmd-s save",
+        ]
         if self._file is not None:
             state = "modified" if self._dirty else "unmodified"
             bits.insert(0, "{0}/{1}    {2}".format(self._file[0], self._file[1], state))
@@ -876,11 +965,11 @@ class GagooWindow:
         self._hide_placeholder()
 
     def _on_focus_in(self, _event: Any = None) -> None:
-        self.box.configure(highlightbackground=PROMPT_BORDER_FOCUS)
+        self.box.configure(bg=PROMPT_BORDER_FOCUS)
 
     def _on_focus_out(self, _event: Any = None) -> None:
         self._show_placeholder_if_empty()
-        self.box.configure(highlightbackground=PROMPT_BORDER)
+        self.box.configure(bg=PROMPT_BORDER)
 
     def _prompt_text(self) -> str:
         if self._placeholder_on:
@@ -893,19 +982,28 @@ class GagooWindow:
         self._placeholder_on = True
         self.prompt.delete("1.0", "end")
         self.prompt.insert("1.0", PLACEHOLDER)
-        self.prompt.configure(fg=SYSTEM_FG)
+        self.prompt.configure(fg=NAVY)
+        self._paint_prompt()
 
     def _hide_placeholder(self) -> None:
         if not self._placeholder_on:
             return
         self.prompt.delete("1.0", "end")
-        self.prompt.configure(fg=HEADER_FG)
+        self.prompt.configure(fg=NAVY)
         self._placeholder_on = False
+        self._paint_prompt()
 
     def _clear_prompt(self) -> None:
         self._placeholder_on = False
         self.prompt.delete("1.0", "end")
-        self.prompt.configure(fg=HEADER_FG)
+        self.prompt.configure(fg=NAVY)
+        self._paint_prompt()
+
+    def _paint_prompt(self, _event: Any = None) -> None:
+        try:
+            self.prompt.tag_add("input", "1.0", "end")
+        except self.tk.TclError:
+            return
 
     def submit(self, line: Optional[str] = None) -> None:
         if self._busy:
@@ -1012,68 +1110,19 @@ class GagooWindow:
         self._render_cards()
 
     def _render_cards(self) -> None:
-        for child in self.card_inner.winfo_children():
-            child.destroy()
-        self._card_bodies = []
+        term = self.terminal
+        term.configure(state="normal")
+        term.delete("1.0", "end")
         for kind, text in self._items:
             if kind == "question":
-                self._mount_card("QUESTION", text, PROMPT_BORDER, USER_BG)
+                term.insert("end", "you> ", "prompt")
+                term.insert("end", text + "\n\n", "you")
             elif kind == "answer":
-                self._mount_card("ANSWER", text, ANSWER_BORDER, ASSISTANT_BG)
+                term.insert("end", "gagoo> ", "prompt")
+                term.insert("end", text + "\n\n", "gagoo")
             else:
-                self._mount_system(text)
-        self.root.update_idletasks()
-        self.card_canvas.yview_moveto(1.0)
-
-    def _mount_card(self, title: str, body: str, border: str, bg: str) -> None:
-        wrap = self.tk.Frame(self.card_inner, bg=border, padx=1, pady=1)
-        inner = self.tk.Frame(wrap, bg=bg)
-        inner.pack(fill="both", expand=True)
-        self.tk.Label(
-            inner,
-            text=title,
-            bg=bg,
-            fg=SYSTEM_FG,
-            font=self._label_font,
-            anchor="w",
-        ).pack(fill="x", padx=8, pady=(6, 0))
-        label = self.tk.Label(
-            inner,
-            text=body,
-            bg=bg,
-            fg=HEADER_FG,
-            font=self._body_font,
-            justify="left",
-            wraplength=280,
-            anchor="w",
-        )
-        label.pack(fill="x", padx=8, pady=(2, 8))
-        wrap.pack(fill="x", padx=8, pady=6)
-        self._card_bodies.append(label)
-
-    def _mount_system(self, text: str) -> None:
-        self.tk.Label(
-            self.card_inner,
-            text=text,
-            bg=SCREEN,
-            fg=SYSTEM_FG,
-            font=self._small_font,
-            justify="left",
-            wraplength=280,
-            anchor="w",
-        ).pack(fill="x", padx=10, pady=4)
-
-    def _on_card_inner_configure(self, _event: Any = None) -> None:
-        self.card_canvas.configure(scrollregion=self.card_canvas.bbox("all"))
-
-    def _on_card_canvas_configure(self, event: Any) -> None:
-        self.card_canvas.itemconfigure(self._card_window, width=event.width)
-        wrap = max(event.width - 36, 120)
-        for label in self._card_bodies:
-            try:
-                label.configure(wraplength=wrap)
-            except self.tk.TclError:
-                pass
+                term.insert("end", text + "\n\n", "system")
+        term.see("end")
 
     def _show_help(self) -> None:
         self._append_system(HELP_TEXT)
@@ -1085,22 +1134,22 @@ class CloneDialog:
         tk = window.tk
         self.top = tk.Toplevel(window.root)
         self.top.title("Clone repository")
-        self.top.configure(bg=HEADER_BG)
+        self.top.configure(bg=SKY)
         self.top.transient(window.root)
         self._busy = False
         self._result = None
-        pad = {"bg": HEADER_BG, "fg": HEADER_FG, "font": window._small_font}
+        pad = {"bg": SKY, "fg": NAVY, "font": window._small_font}
         tk.Label(self.top, text="Git URL (https or ssh)", **pad).pack(
             anchor="w", padx=12, pady=(12, 0)
         )
-        self.url = tk.Entry(self.top, width=48, bg=USER_BG, fg=HEADER_FG, insertbackground=HEADER_FG)
+        self.url = tk.Entry(self.top, width=48, bg=PEACH, fg=NAVY, insertbackground=NAVY)
         self.url.pack(fill="x", padx=12, pady=4)
         tk.Label(self.top, text="Clone into folder", **pad).pack(
             anchor="w", padx=12, pady=(8, 0)
         )
-        dest_row = tk.Frame(self.top, bg=HEADER_BG)
+        dest_row = tk.Frame(self.top, bg=SKY)
         dest_row.pack(fill="x", padx=12, pady=4)
-        self.dest = tk.Entry(dest_row, width=40, bg=USER_BG, fg=HEADER_FG, insertbackground=HEADER_FG)
+        self.dest = tk.Entry(dest_row, width=40, bg=PEACH, fg=NAVY, insertbackground=NAVY)
         self.dest.pack(side="left", fill="x", expand=True)
         tk.Button(dest_row, text="…", command=self._browse, width=3).pack(side="left", padx=(6, 0))
         self.will = tk.Label(self.top, text="Will create: ", **pad, wraplength=420, justify="left")
@@ -1108,15 +1157,15 @@ class CloneDialog:
         tk.Label(
             self.top,
             text=CLONE_NOTICE,
-            bg=HEADER_BG,
-            fg=SYSTEM_FG,
+            bg=SKY,
+            fg=NAVY,
             font=window._small_font,
             wraplength=420,
             justify="left",
         ).pack(anchor="w", padx=12, pady=4)
-        self.status = tk.Label(self.top, text="", bg=HEADER_BG, fg=SYSTEM_FG, wraplength=420, justify="left")
+        self.status = tk.Label(self.top, text="", bg=SKY, fg=NAVY, wraplength=420, justify="left")
         self.status.pack(anchor="w", padx=12, pady=4)
-        buttons = tk.Frame(self.top, bg=HEADER_BG)
+        buttons = tk.Frame(self.top, bg=SKY)
         buttons.pack(fill="x", padx=12, pady=(4, 12))
         self.cancel_btn = tk.Button(buttons, text="Cancel", command=self.top.destroy)
         self.cancel_btn.pack(side="right")
@@ -1150,7 +1199,7 @@ class CloneDialog:
         url = self.url.get().strip()
         parent = self.dest.get().strip()
         if not url or not parent:
-            self.status.configure(text="URL and folder are required.", fg="#f7768e")
+            self.status.configure(text="URL and folder are required.", fg=ORANGE)
             return
         self._busy = True
         self._result = None
@@ -1162,7 +1211,7 @@ class CloneDialog:
             name = url
         self.status.configure(
             text="Cloning {0}…\ngit clone {1}\n{2}".format(name, url, parent),
-            fg=SYSTEM_FG,
+            fg=NAVY,
         )
         self.top.update()
         thread = threading.Thread(target=self._worker, args=(url, parent), daemon=True)
@@ -1197,7 +1246,7 @@ class CloneDialog:
         self.cancel_btn.configure(state="normal")
         self.status.configure(
             text=str(payload) if payload else "Clone failed.",
-            fg="#f7768e",
+            fg=ORANGE,
         )
 
 
@@ -1206,18 +1255,13 @@ def run_gui(
     model: str,
     notices: Optional[List[str]] = None,
 ) -> int:
-    ensure_tk_python()
-    try:
-        window = GagooWindow(session=session, model=model, notices=notices)
-    except GuiError as exc:
-        print(exc, file=sys.stderr)
-        return 1
-    window.run()
-    return 0
+    """Open the desktop app. Its own window, drawn with Qt."""
+    from desktop_qt import run_qt
+
+    return run_qt(session, model, notices=notices)
 
 
 if __name__ == "__main__":
-    ensure_tk_python()
     from chat import main
 
     extra = [arg for arg in sys.argv[1:] if arg != "--gui"]

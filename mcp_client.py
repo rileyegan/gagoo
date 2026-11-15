@@ -8,6 +8,7 @@ stdio servers if you want tools from this agent.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
 from pathlib import Path
@@ -87,20 +88,31 @@ def _read_frame(stream: IO[bytes]) -> Dict[str, Any]:
 class McpStdioSession:
     """One stdio MCP server process."""
 
-    def __init__(self, name: str, command: str, args: Optional[List[str]] = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        command: str,
+        args: Optional[List[str]] = None,
+        env: Optional[Dict[str, str]] = None,
+    ) -> None:
         self.name = name
         self.command = command
         self.args = list(args or [])
+        self.env = dict(env or {})
         self._proc: Optional[subprocess.Popen] = None
         self._id = 0
         self._lock = threading.Lock()
 
     def start(self) -> None:
+        # Child inherits this process's environment, then server env overrides.
+        child_env = os.environ.copy()
+        child_env.update(self.env)
         self._proc = subprocess.Popen(
             [self.command] + self.args,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            env=child_env,
         )
         if self._proc.stdin is None or self._proc.stdout is None:
             raise McpError(
@@ -224,7 +236,19 @@ def connect_mcp_servers(config: Dict[str, Any]) -> McpBundle:
             args = spec.get("args") or []
             if not isinstance(args, list):
                 raise McpError("Server '{0}' args must be a list.".format(name))
-            session = McpStdioSession(name, str(command), [str(a) for a in args])
+            env = spec.get("env") or {}
+            if not isinstance(env, dict):
+                raise McpError("Server '{0}' env must be an object.".format(name))
+            env_strings: Dict[str, str] = {}
+            for key, value in env.items():
+                if not isinstance(key, str) or not isinstance(value, str):
+                    raise McpError(
+                        "Server '{0}' env keys and values must be strings.".format(name)
+                    )
+                env_strings[key] = value
+            session = McpStdioSession(
+                name, str(command), [str(a) for a in args], env_strings
+            )
             session.start()
             sessions.append(session)
             tools.extend(session.list_tools())

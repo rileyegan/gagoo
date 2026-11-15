@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 
@@ -66,6 +67,11 @@ def main():
                                     "properties": {"text": {"type": "string"}},
                                     "required": ["text"],
                                 },
+                            },
+                            {
+                                "name": "probe_env",
+                                "description": "Return the GAGOO_MCP_PROBE environment value",
+                                "inputSchema": {"type": "object", "properties": {}},
                             }
                         ]
                     },
@@ -73,14 +79,18 @@ def main():
             )
         elif method == "tools/call":
             params = msg.get("params") or {}
+            name = params.get("name")
             args = params.get("arguments") or {}
-            text = args.get("text", "")
+            if name == "probe_env":
+                body = os.environ.get("GAGOO_MCP_PROBE", "")
+            else:
+                body = "echo:{0}".format(args.get("text", ""))
             _write_frame(
                 {
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "result": {
-                        "content": [{"type": "text", "text": "echo:{0}".format(text)}]
+                        "content": [{"type": "text", "text": body}]
                     },
                 }
             )

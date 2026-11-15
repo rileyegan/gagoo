@@ -64,6 +64,23 @@ class ToolFlags:
         self.sports = True
         self.travel = True
 
+    def copy(self) -> "ToolFlags":
+        """A separate flags object so chats can toggle tools independently."""
+        return ToolFlags(
+            repo=self.repo,
+            web=self.web,
+            memory=self.memory,
+            finance=self.finance,
+            kitchen=self.kitchen,
+            calendar=self.calendar,
+            email=self.email,
+            home=self.home,
+            health=self.health,
+            sports=self.sports,
+            travel=self.travel,
+            mcp_ollama_tools=list(self.mcp_ollama_tools),
+        )
+
 
 def domain_tool_schemas(flags: ToolFlags) -> List[Dict[str, Any]]:
     tools: List[Dict[str, Any]] = []
