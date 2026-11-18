@@ -58,9 +58,9 @@ WEEKLY_MONEY_REPORT_TOOL = {
     "function": {
         "name": "weekly_money_report",
         "description": (
-            "Build or show the household weekly money report (completed Mon–Sun week). "
-            "Writes under .gagoo/reports/. Aggregates only — no raw statements. "
-            "Prefer this when Riley and Celia want a money talk without gathering exports."
+            "Convenience wrapper for the in-app weekly-money-report automation "
+            "(completed Mon–Sun week). Prefer run_automation with that id when "
+            "talking about automations. Writes under .gagoo/reports/. Aggregates only."
         ),
         "parameters": {
             "type": "object",

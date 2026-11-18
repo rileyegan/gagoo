@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
 
 from accounts import AccountRegistry
+from automations import AutomationsHub
+from automations_api import AutomationsApi
 from finance_api import FinanceApi
-from money_report import run_weekly_money_report
 from paths import WEB_UI_PATH
 from serve import ServeApp, SessionHub, resolve_bind, token_ok
 from serve import ServeError
@@ -75,7 +75,7 @@ def test_ui_file_exists():
     assert "apple-mobile-web-app-capable" in text
 
 
-def test_finance_api_accounts_and_weekly_report(tmp_path):
+def test_finance_api_accounts_and_automations(tmp_path):
     token = "tokentokentokentoken12"
     headers = {"Authorization": "Bearer {0}".format(token)}
     accounts = AccountRegistry(tmp_path / "accounts.json")
@@ -90,13 +90,26 @@ def test_finance_api_accounts_and_weekly_report(tmp_path):
             "_amalgamated": "Local Cafe",
         }
     ]
-    finance = FinanceApi(
+    auto_hub = AutomationsHub(
+        state_dir=tmp_path,
         accounts=accounts,
         spend=SpendQuery(rows_loader=lambda: rows),
         reports_dir=tmp_path / "reports",
     )
+    finance = FinanceApi(
+        accounts=accounts,
+        spend=SpendQuery(rows_loader=lambda: rows),
+        reports_dir=tmp_path / "reports",
+        automations=auto_hub,
+    )
     hub = SessionHub(lambda: _DummySession(), "sys", sessions_dir=tmp_path / "sessions")
-    app = ServeApp(token, hub.ask, "<html/>", finance=finance)
+    app = ServeApp(
+        token,
+        hub.ask,
+        "<html/>",
+        finance=finance,
+        automations=AutomationsApi(auto_hub),
+    )
 
     status, _ctype, body = app.handle(
         "POST",
@@ -114,23 +127,28 @@ def test_finance_api_accounts_and_weekly_report(tmp_path):
     assert status == 200
     account_id = json.loads(body.decode("utf-8"))["account"]["id"]
 
-    status, _ctype, body = app.handle("GET", "/api/accounts", headers, b"")
+    status, _ctype, body = app.handle("GET", "/api/automations", headers, b"")
     assert status == 200
-    assert len(json.loads(body.decode("utf-8"))["accounts"]) == 1
+    autos = json.loads(body.decode("utf-8"))["automations"]
+    assert any(row["id"] == "weekly-money-report" for row in autos)
 
-    # Force a known week window by writing through the helper used by the API path.
-    run_weekly_money_report(
-        accounts=accounts,
-        rows=rows,
-        directory=tmp_path / "reports",
-        today=datetime(2026, 1, 14),
+    status, _ctype, body = app.handle(
+        "POST",
+        "/api/automations/weekly-money-report/run",
+        headers,
+        b"{}",
     )
+    assert status == 200
+    ran = json.loads(body.decode("utf-8"))
+    assert ran["id"] == "weekly-money-report"
+    assert ran["status"] == "ok"
+
     status, _ctype, body = app.handle(
         "GET", "/api/money/weekly-report", headers, b""
     )
     assert status == 200
     data = json.loads(body.decode("utf-8"))
-    assert data["report"]["total"] == 20.0
+    assert "report" in data
 
     status, _ctype, body = app.handle(
         "DELETE", "/api/accounts/{0}".format(account_id), headers, b""

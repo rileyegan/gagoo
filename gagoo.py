@@ -285,6 +285,29 @@ class GagooWindow:
         file_menu.add_separator()
         file_menu.add_command(label="Quit", command=self.close, accelerator="Cmd-Q")
         menubar.add_cascade(label="File", menu=file_menu)
+        automations_menu = self.tk.Menu(menubar, tearoff=0)
+        automations_menu.add_command(
+            label="List automations",
+            command=self.show_automations,
+        )
+        automations_menu.add_command(
+            label="Run weekly money report",
+            command=self.run_weekly_money_report,
+        )
+        automations_menu.add_command(
+            label="Show latest weekly report",
+            command=self.show_latest_weekly_report,
+        )
+        automations_menu.add_separator()
+        automations_menu.add_command(
+            label="Enable weekly money report",
+            command=lambda: self.set_automation_enabled("weekly-money-report", True),
+        )
+        automations_menu.add_command(
+            label="Disable weekly money report",
+            command=lambda: self.set_automation_enabled("weekly-money-report", False),
+        )
+        menubar.add_cascade(label="Automations", menu=automations_menu)
         money_menu = self.tk.Menu(menubar, tearoff=0)
         money_menu.add_command(
             label="Attach account…",
@@ -294,21 +317,13 @@ class GagooWindow:
             label="List linked accounts",
             command=self.show_linked_accounts,
         )
-        money_menu.add_separator()
-        money_menu.add_command(
-            label="Run weekly report",
-            command=self.run_weekly_money_report,
-        )
-        money_menu.add_command(
-            label="Show latest weekly report",
-            command=self.show_latest_weekly_report,
-        )
         menubar.add_cascade(label="Money", menu=money_menu)
         help_menu = self.tk.Menu(menubar, tearoff=0)
         help_menu.add_command(label="Commands…", command=self._show_help)
         menubar.add_cascade(label="Help", menu=help_menu)
         self.root.config(menu=menubar)
         self.file_menu = file_menu
+        self.automations_menu = automations_menu
         self.money_menu = money_menu
 
     def _build_tree(self, parent) -> None:
@@ -1116,21 +1131,43 @@ class GagooWindow:
         lines = AccountRegistry().summary_lines()
         self._append_system("Linked accounts:\n" + "\n".join(lines))
 
-    def run_weekly_money_report(self) -> None:
-        print(">>> run_weekly_money_report fired")
-        from money_report import MoneyReportError, run_weekly_money_report
+    def show_automations(self) -> None:
+        print(">>> show_automations fired")
+        from automations import AutomationsHub
+
+        self._append_system(AutomationsHub().format_list())
+
+    def set_automation_enabled(self, automation_id: str, enabled: bool) -> None:
+        print(">>> set_automation_enabled fired")
+        from automations import AutomationError, AutomationsHub
 
         try:
-            result = run_weekly_money_report()
-        except MoneyReportError as exc:
-            self._append_system("Weekly report failed: {0}".format(exc))
+            row = AutomationsHub().set_enabled(automation_id, enabled)
+        except AutomationError as exc:
+            self._append_system("Automation update failed: {0}".format(exc))
+            return
+        self._append_system(
+            "{0}: enabled={1}".format(row["id"], "on" if row["enabled"] else "off")
+        )
+
+    def run_weekly_money_report(self) -> None:
+        print(">>> run_weekly_money_report fired")
+        from automations import AutomationError, AutomationsHub
+
+        try:
+            result = AutomationsHub().run("weekly-money-report")
+        except AutomationError as exc:
+            self._append_system("Weekly money automation failed: {0}".format(exc))
             return
         except Exception as exc:
-            self._append_system("Weekly report failed: {0}".format(exc))
+            self._append_system("Weekly money automation failed: {0}".format(exc))
             return
-        path = result["paths"].get("latest_markdown") or ""
+        payload = result.get("result") or {}
+        path = (payload.get("paths") or {}).get("latest_markdown") or ""
+        markdown = payload.get("markdown") or result.get("summary") or ""
         self._append_system(
-            "Weekly report written to {0}\n\n{1}".format(path, result["markdown"])
+            "Automation weekly-money-report finished.\n"
+            "Wrote {0}\n\n{1}".format(path, markdown)
         )
 
     def show_latest_weekly_report(self) -> None:
@@ -1140,8 +1177,8 @@ class GagooWindow:
         text = load_latest_markdown()
         if not text.strip():
             self._append_system(
-                "No weekly report yet. Use Money > Run weekly report, "
-                "or python3 weekly-money-report.py"
+                "No weekly report yet. Use Automations > Run weekly money report, "
+                "or python3 run-automation.py run weekly-money-report"
             )
             return
         self._append_system(text)

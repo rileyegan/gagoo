@@ -20,9 +20,10 @@ Copy `rules/life.gak.example` to `rules/life.gak` for household flags
 `--bind tailscale` fails closed if Tailscale is not up. Use `--bind 127.0.0.1`
 only for local smoke tests.
 
-## Weekly money report
+## Weekly money report (Automations feature)
 
-Builds last week’s spend summary under `.gagoo/reports/` every Monday at 09:00.
+Runs the in-app `weekly-money-report` automation every Monday at 09:00
+(`run-automation.py run weekly-money-report`).
 
 ```bash
 cp contrib/launchd/com.gagoo.weekly-money.plist.example ~/Library/LaunchAgents/com.gagoo.weekly-money.plist
@@ -30,4 +31,4 @@ cp contrib/launchd/com.gagoo.weekly-money.plist.example ~/Library/LaunchAgents/c
 launchctl load ~/Library/LaunchAgents/com.gagoo.weekly-money.plist
 ```
 
-On demand: `python3 weekly-money-report.py --print`. See `automations.md`.
+On demand: `python3 run-automation.py run weekly-money-report --print`. See `automations.md`.

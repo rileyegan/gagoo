@@ -23,7 +23,8 @@ from life import (
 from memory import MEMORY_TOOLS, MemoryStore
 from paths import STATE_DIR
 from accounts import AccountError, AccountRegistry
-from money_report import MoneyReportError, load_latest_markdown, run_weekly_money_report
+from automations import AUTOMATION_TOOLS, AutomationError, AutomationsHub
+from money_report import load_latest_markdown
 from spend import FINANCE_TOOLS, SpendQuery
 
 
@@ -34,6 +35,7 @@ class ToolFlags:
         web: bool = False,
         memory: bool = False,
         finance: bool = False,
+        automations: bool = False,
         kitchen: bool = False,
         calendar: bool = False,
         email: bool = False,
@@ -47,6 +49,7 @@ class ToolFlags:
         self.web = web
         self.memory = memory
         self.finance = finance
+        self.automations = automations
         self.kitchen = kitchen
         self.calendar = calendar
         self.email = email
@@ -58,6 +61,7 @@ class ToolFlags:
 
     def enable_assistant(self) -> None:
         self.memory = True
+        self.automations = True
         self.kitchen = True
         self.calendar = True
         self.email = True
@@ -71,6 +75,8 @@ def domain_tool_schemas(flags: ToolFlags) -> List[Dict[str, Any]]:
     tools: List[Dict[str, Any]] = []
     if flags.memory:
         tools.extend(MEMORY_TOOLS)
+    if flags.automations or flags.finance:
+        tools.extend(AUTOMATION_TOOLS)
     if flags.finance:
         tools.extend(FINANCE_TOOLS)
     if flags.kitchen:
@@ -108,6 +114,12 @@ class DomainHub:
         self.spend = spend if spend is not None else SpendQuery()
         self.accounts = AccountRegistry(root / "accounts.json")
         self.reports_dir = root / "reports"
+        self.automations = AutomationsHub(
+            state_dir=root,
+            accounts=self.accounts,
+            spend=self.spend,
+            reports_dir=self.reports_dir,
+        )
         self.gameday_fn = gameday_fn
 
     def dispatch(self, name: str, arguments: Dict[str, Any]) -> Optional[str]:
@@ -120,6 +132,31 @@ class DomainHub:
             return self.memory.forget(
                 str(args.get("id") or ""), str(args.get("query") or "")
             )
+        if name == "list_automations":
+            return self.automations.format_list(str(args.get("category") or ""))
+        if name == "set_automation":
+            try:
+                enabled = args.get("enabled")
+                if enabled is None:
+                    raise AutomationError("enabled is required")
+                row = self.automations.set_enabled(
+                    str(args.get("id") or ""), bool(enabled)
+                )
+            except AutomationError as exc:
+                return "set_automation error: {0}".format(exc)
+            return "{0}: enabled={1}".format(
+                row["id"], "on" if row["enabled"] else "off"
+            )
+        if name == "run_automation":
+            try:
+                result = self.automations.run(str(args.get("id") or ""))
+            except AutomationError as exc:
+                return "run_automation error: {0}".format(exc)
+            payload = result.get("result") or {}
+            markdown = payload.get("markdown")
+            if markdown:
+                return markdown
+            return "{0}: {1}".format(result.get("id"), result.get("summary"))
         if name == "query_spend":
             return self.spend.run(args)
         if name == "list_accounts":
@@ -155,17 +192,17 @@ class DomainHub:
             if mode == "latest":
                 text = load_latest_markdown(self.reports_dir)
                 if not text.strip():
-                    return "No weekly report saved yet. Call weekly_money_report with mode=run."
+                    return (
+                        "No weekly report saved yet. "
+                        "Run automation weekly-money-report (or weekly_money_report mode=run)."
+                    )
                 return text
             try:
-                result = run_weekly_money_report(
-                    accounts=self.accounts,
-                    spend=self.spend,
-                    directory=self.reports_dir,
-                )
-            except MoneyReportError as exc:
+                result = self.automations.run("weekly-money-report")
+            except AutomationError as exc:
                 return "weekly_money_report error: {0}".format(exc)
-            return result["markdown"]
+            payload = result.get("result") or {}
+            return str(payload.get("markdown") or result.get("summary") or "")
         if name == "pantry_update":
             return self.kitchen.pantry_update(
                 str(args.get("name") or ""),

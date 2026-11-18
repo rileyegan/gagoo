@@ -133,15 +133,16 @@ In the TUI, the IDE, or the REPL: `/help` lists commands, `/quit` exits, `/web o
 
 `--serve` turns on memory, spend aggregates (`query_spend` via datastuff), pantry/recipes, and the other local stores (calendar, mail snippets, home checklists, health, sports wrapper, travel prefs). It does not bind `0.0.0.0`. Gmail stays a stdio MCP you attach in `mcp.json`; gagoo does not inherit Cursor's Workspace servers. Kroger/Mariano's public APIs cannot read real past orders — import grocery line items from chat or from mail confirmations via `import_order`.
 
-## Household money (in gagoo, not Cursor)
+## Automations (in gagoo, not Cursor)
 
-Attach bank/card **metadata** for Riley and Celia, then run a weekly spend report from local statement exports. Full card numbers, routing numbers, and CVV are refused.
+Gagoo has an in-app **Automations** feature: list, enable/disable, and run registered jobs from the desktop menu, HTTP API, agent tools, or CLI. The first built-in job is **`weekly-money-report`** (last completed Mon–Sun spend summary for household money talks).
 
 | Surface | What |
 | --- | --- |
-| Desktop **Money** menu | Attach account, list accounts, run / show weekly report |
-| HTTP (`chat.py --serve`) | `POST/GET /api/accounts`, `DELETE /api/accounts/<id>`, `GET/POST /api/money/weekly-report…` |
-| CLI | `python3 weekly-money-report.py --print` |
+| Desktop **Automations** menu | List / run / enable the weekly money report |
+| Desktop **Money** menu | Attach Riley/Celia bank-card metadata (no full card numbers) |
+| HTTP (`chat.py --serve`) | `/api/automations`, `/api/accounts`, `/api/money/weekly-report…` |
+| CLI | `python3 run-automation.py list` · `run weekly-money-report` · `due` |
 | Schedule | `contrib/launchd/com.gagoo.weekly-money.plist.example` (Mondays) |
 
 Details: `automations.md`. Totals come from datastuff loaders; raw CSVs stay out of the index.
@@ -196,10 +197,12 @@ python3 repo_checks.py pii
 | --- | --- |
 | `chat.py` | Entry point: terminal UI (default), `--gui` IDE, `--plain` REPL, or `--serve` phone API |
 | `serve.py` | Token-auth HTTP API and session hub used by `--serve` |
+| `automations.py` / `run-automation.py` | In-app Automations feature (catalog, run, enable) |
+| `automations_api.py` | Token-auth `/api/automations` routes |
 | `accounts.py` | Linked bank/card metadata (`.gagoo/accounts.json`) |
-| `money_report.py` / `weekly-money-report.py` | Weekly household money report |
+| `money_report.py` / `weekly-money-report.py` | Weekly money report + CLI wrapper for that automation |
 | `finance_api.py` | Token-auth money HTTP routes |
-| `automations.md` | Inventory of gagoo-owned scheduled jobs |
+| `automations.md` | How the Automations feature works |
 | `web/index.html` | Mobile Home Screen UI |
 | `tui.py` | Full-screen Textual UI |
 | `gagoo.py` | Desktop IDE (stdlib tkinter); `python3 gagoo.py` |

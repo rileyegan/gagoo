@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.parse import urlparse
 
+from automations_api import AutomationsApi
 from finance_api import FinanceApi
 from paths import (
     DEFAULT_SERVE_BIND,
@@ -144,11 +145,15 @@ class ServeApp:
         ask: AskFn,
         ui_html: str,
         finance: Optional[FinanceApi] = None,
+        automations: Optional[AutomationsApi] = None,
     ) -> None:
         self.token = token
         self.ask = ask
         self.ui_html = ui_html
         self.finance = finance if finance is not None else FinanceApi()
+        self.automations = (
+            automations if automations is not None else AutomationsApi()
+        )
 
     def handle(
         self,
@@ -179,6 +184,12 @@ class ServeApp:
             )
         if method == "GET" and route == "/api/health":
             return 200, "application/json", b'{"ok":true}'
+        if route.startswith("/api/automations"):
+            if not token_ok(self.token, headers):
+                return 401, "application/json", b'{"error":"unauthorized"}'
+            auto = self.automations.handle(method, path, body)
+            if auto is not None:
+                return auto
         if route.startswith("/api/accounts") or route.startswith("/api/money/"):
             if not token_ok(self.token, headers):
                 return 401, "application/json", b'{"error":"unauthorized"}'
@@ -255,6 +266,17 @@ def make_handler(app: ServeApp):
         def do_DELETE(self) -> None:
             status, ctype, payload = app.handle(
                 "DELETE", self.path, dict(self.headers), b""
+            )
+            self._send(status, ctype, payload)
+
+        def do_PATCH(self) -> None:
+            length = int(self.headers.get("Content-Length") or "0")
+            if length > 1024 * 1024:
+                self._send(413, "application/json", b'{"error":"too large"}')
+                return
+            body = self.rfile.read(length) if length else b""
+            status, ctype, payload = app.handle(
+                "PATCH", self.path, dict(self.headers), body
             )
             self._send(status, ctype, payload)
 

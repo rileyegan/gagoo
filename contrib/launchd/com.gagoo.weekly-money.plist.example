@@ -14,7 +14,9 @@
   <key>ProgramArguments</key>
   <array>
     <string>/Users/YOUR_USER/src/GitHub/gagoo/.venv/bin/python3</string>
-    <string>/Users/YOUR_USER/src/GitHub/gagoo/weekly-money-report.py</string>
+    <string>/Users/YOUR_USER/src/GitHub/gagoo/run-automation.py</string>
+    <string>run</string>
+    <string>weekly-money-report</string>
   </array>
   <key>WorkingDirectory</key>
   <string>/Users/YOUR_USER/src/GitHub/gagoo</string>

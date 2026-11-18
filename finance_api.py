@@ -8,12 +8,8 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
 from accounts import AccountError, AccountRegistry
-from money_report import (
-    MoneyReportError,
-    load_latest_markdown,
-    load_latest_report,
-    run_weekly_money_report,
-)
+from automations import AutomationError, AutomationsHub
+from money_report import load_latest_markdown, load_latest_report
 from spend import SpendQuery
 
 BindResult = Tuple[int, str, bytes]
@@ -46,10 +42,18 @@ class FinanceApi:
         accounts: Optional[AccountRegistry] = None,
         spend: Optional[SpendQuery] = None,
         reports_dir: Optional[Path] = None,
+        automations: Optional[AutomationsHub] = None,
     ) -> None:
         self.accounts = accounts if accounts is not None else AccountRegistry()
         self.spend = spend if spend is not None else SpendQuery()
         self.reports_dir = reports_dir
+        self.automations = automations
+        if self.automations is None:
+            self.automations = AutomationsHub(
+                accounts=self.accounts,
+                spend=self.spend,
+                reports_dir=reports_dir,
+            )
 
     def handle(
         self,
@@ -96,21 +100,20 @@ class FinanceApi:
 
         if method == "POST" and route == "/api/money/weekly-report/run":
             try:
-                result = run_weekly_money_report(
-                    accounts=self.accounts,
-                    spend=self.spend,
-                    directory=self.reports_dir,
-                )
-            except MoneyReportError as exc:
+                ran = self.automations.run("weekly-money-report")
+            except AutomationError as exc:
                 return _json(400, {"error": str(exc)})
             except Exception as exc:
                 return _json(500, {"error": str(exc)})
+            payload = ran.get("result") or {}
             return _json(
                 200,
                 {
-                    "report": result["report"],
-                    "markdown": result["markdown"],
-                    "paths": result["paths"],
+                    "automation_id": "weekly-money-report",
+                    "report": payload.get("report"),
+                    "markdown": payload.get("markdown"),
+                    "paths": payload.get("paths"),
+                    "summary": ran.get("summary"),
                 },
             )
 
