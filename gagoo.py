@@ -107,6 +107,11 @@ CLONE_NOTICE = (
     "This contacts the git remote. The URL leaves this machine. "
     "The clone is not copied into the gagoo repo."
 )
+ATTACH_NOTICE = (
+    "Stores institution metadata only under .gagoo/accounts.json. "
+    "Do not enter full card or account numbers — last four digits are enough. "
+    "Spend totals come from local statement exports via datastuff."
+)
 
 
 def _load_tk():
@@ -280,11 +285,31 @@ class GagooWindow:
         file_menu.add_separator()
         file_menu.add_command(label="Quit", command=self.close, accelerator="Cmd-Q")
         menubar.add_cascade(label="File", menu=file_menu)
+        money_menu = self.tk.Menu(menubar, tearoff=0)
+        money_menu.add_command(
+            label="Attach account…",
+            command=self.open_attach_account_dialog,
+        )
+        money_menu.add_command(
+            label="List linked accounts",
+            command=self.show_linked_accounts,
+        )
+        money_menu.add_separator()
+        money_menu.add_command(
+            label="Run weekly report",
+            command=self.run_weekly_money_report,
+        )
+        money_menu.add_command(
+            label="Show latest weekly report",
+            command=self.show_latest_weekly_report,
+        )
+        menubar.add_cascade(label="Money", menu=money_menu)
         help_menu = self.tk.Menu(menubar, tearoff=0)
         help_menu.add_command(label="Commands…", command=self._show_help)
         menubar.add_cascade(label="Help", menu=help_menu)
         self.root.config(menu=menubar)
         self.file_menu = file_menu
+        self.money_menu = money_menu
 
     def _build_tree(self, parent) -> None:
         tk = self.tk
@@ -1077,6 +1102,134 @@ class GagooWindow:
 
     def _show_help(self) -> None:
         self._append_system(HELP_TEXT)
+
+    def open_attach_account_dialog(self) -> None:
+        print(">>> open_attach_account_dialog fired")
+        if not self._alive:
+            return
+        AttachAccountDialog(self)
+
+    def show_linked_accounts(self) -> None:
+        print(">>> show_linked_accounts fired")
+        from accounts import AccountRegistry
+
+        lines = AccountRegistry().summary_lines()
+        self._append_system("Linked accounts:\n" + "\n".join(lines))
+
+    def run_weekly_money_report(self) -> None:
+        print(">>> run_weekly_money_report fired")
+        from money_report import MoneyReportError, run_weekly_money_report
+
+        try:
+            result = run_weekly_money_report()
+        except MoneyReportError as exc:
+            self._append_system("Weekly report failed: {0}".format(exc))
+            return
+        except Exception as exc:
+            self._append_system("Weekly report failed: {0}".format(exc))
+            return
+        path = result["paths"].get("latest_markdown") or ""
+        self._append_system(
+            "Weekly report written to {0}\n\n{1}".format(path, result["markdown"])
+        )
+
+    def show_latest_weekly_report(self) -> None:
+        print(">>> show_latest_weekly_report fired")
+        from money_report import load_latest_markdown
+
+        text = load_latest_markdown()
+        if not text.strip():
+            self._append_system(
+                "No weekly report yet. Use Money > Run weekly report, "
+                "or python3 weekly-money-report.py"
+            )
+            return
+        self._append_system(text)
+
+
+class AttachAccountDialog:
+    def __init__(self, window: "GagooWindow") -> None:
+        self.window = window
+        tk = window.tk
+        self.top = tk.Toplevel(window.root)
+        self.top.title("Attach account")
+        self.top.configure(bg=HEADER_BG)
+        self.top.transient(window.root)
+        pad = {"bg": HEADER_BG, "fg": HEADER_FG, "font": window._small_font}
+        tk.Label(
+            self.top,
+            text=ATTACH_NOTICE,
+            bg=HEADER_BG,
+            fg=SYSTEM_FG,
+            font=window._small_font,
+            wraplength=420,
+            justify="left",
+        ).pack(anchor="w", padx=12, pady=(12, 4))
+        self.person = self._labeled_entry(tk, "Person (riley / celia / household)", pad)
+        self.person.insert(0, "riley")
+        self.institution = self._labeled_entry(tk, "Institution (Chase, Amex, Ally…)", pad)
+        self.kind = self._labeled_entry(
+            tk, "Kind (credit_card / checking / savings / other)", pad
+        )
+        self.kind.insert(0, "credit_card")
+        self.last4 = self._labeled_entry(tk, "Last four digits (optional)", pad)
+        self.label = self._labeled_entry(tk, "Label (optional)", pad)
+        self.notes = self._labeled_entry(tk, "Notes (optional)", pad)
+        self.status = tk.Label(
+            self.top,
+            text="",
+            bg=HEADER_BG,
+            fg=SYSTEM_FG,
+            wraplength=420,
+            justify="left",
+        )
+        self.status.pack(anchor="w", padx=12, pady=4)
+        buttons = tk.Frame(self.top, bg=HEADER_BG)
+        buttons.pack(fill="x", padx=12, pady=(4, 12))
+        tk.Button(buttons, text="Cancel", command=self.top.destroy).pack(side="right")
+        tk.Button(buttons, text="Attach", command=self._save).pack(
+            side="right", padx=(0, 8)
+        )
+
+    def _labeled_entry(self, tk: Any, title: str, pad: dict) -> Any:
+        tk.Label(self.top, text=title, **pad).pack(anchor="w", padx=12, pady=(8, 0))
+        entry = tk.Entry(
+            self.top,
+            width=48,
+            bg=USER_BG,
+            fg=HEADER_FG,
+            insertbackground=HEADER_FG,
+        )
+        entry.pack(fill="x", padx=12, pady=4)
+        return entry
+
+    def _save(self) -> None:
+        print(">>> AttachAccountDialog._save fired")
+        from accounts import AccountError, AccountRegistry
+
+        payload = {
+            "person": self.person.get().strip(),
+            "institution": self.institution.get().strip(),
+            "account_kind": self.kind.get().strip(),
+            "last4": self.last4.get().strip(),
+            "label": self.label.get().strip(),
+            "notes": self.notes.get().strip(),
+            "source": "statement_drop",
+        }
+        try:
+            entry = AccountRegistry().attach(payload)
+        except AccountError as exc:
+            self.status.configure(text=str(exc), fg="#f7768e")
+            return
+        self.window._append_system(
+            "Linked {0} {1} for {2} (id {3}).".format(
+                entry.get("institution"),
+                entry.get("account_kind"),
+                entry.get("person"),
+                entry.get("id"),
+            )
+        )
+        self.top.destroy()
 
 
 class CloneDialog:

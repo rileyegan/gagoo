@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Weekly household money report for gagoo.
+  Replace YOUR_USER with your macOS account name, then:
+    cp contrib/launchd/com.gagoo.weekly-money.plist.example ~/Library/LaunchAgents/com.gagoo.weekly-money.plist
+    launchctl load ~/Library/LaunchAgents/com.gagoo.weekly-money.plist
+  Runs Mondays at 09:00 local time. Needs datastuff in roots.json and statement exports present.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.gagoo.weekly-money</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/YOUR_USER/src/GitHub/gagoo/.venv/bin/python3</string>
+    <string>/Users/YOUR_USER/src/GitHub/gagoo/weekly-money-report.py</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/YOUR_USER/src/GitHub/gagoo</string>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Weekday</key>
+    <integer>1</integer>
+    <key>Hour</key>
+    <integer>9</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/Users/YOUR_USER/src/GitHub/gagoo/.gagoo/weekly-money.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOUR_USER/src/GitHub/gagoo/.gagoo/weekly-money.err</string>
+  <key>RunAtLoad</key>
+  <false/>
+</dict>
+</plist>

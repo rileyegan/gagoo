@@ -22,7 +22,9 @@ from life import (
 )
 from memory import MEMORY_TOOLS, MemoryStore
 from paths import STATE_DIR
-from spend import QUERY_SPEND_TOOL, SpendQuery
+from accounts import AccountError, AccountRegistry
+from money_report import MoneyReportError, load_latest_markdown, run_weekly_money_report
+from spend import FINANCE_TOOLS, SpendQuery
 
 
 class ToolFlags:
@@ -70,7 +72,7 @@ def domain_tool_schemas(flags: ToolFlags) -> List[Dict[str, Any]]:
     if flags.memory:
         tools.extend(MEMORY_TOOLS)
     if flags.finance:
-        tools.append(QUERY_SPEND_TOOL)
+        tools.extend(FINANCE_TOOLS)
     if flags.kitchen:
         tools.extend(KITCHEN_TOOLS)
     if flags.calendar:
@@ -104,6 +106,8 @@ class DomainHub:
         self.health = HealthStore(root / "health.json")
         self.travel = TravelStore(root / "travel.json")
         self.spend = spend if spend is not None else SpendQuery()
+        self.accounts = AccountRegistry(root / "accounts.json")
+        self.reports_dir = root / "reports"
         self.gameday_fn = gameday_fn
 
     def dispatch(self, name: str, arguments: Dict[str, Any]) -> Optional[str]:
@@ -118,6 +122,50 @@ class DomainHub:
             )
         if name == "query_spend":
             return self.spend.run(args)
+        if name == "list_accounts":
+            person = str(args.get("person") or "")
+            lines = self.accounts.summary_lines()
+            if person.strip():
+                rows = self.accounts.list_accounts(person=person)
+                if not rows:
+                    return "No accounts linked for {0}.".format(person.strip().lower())
+                return "\n".join(
+                    "- {0}: {1} {2} (····{3})".format(
+                        row.get("person"),
+                        row.get("institution"),
+                        row.get("account_kind"),
+                        row.get("last4") or "????",
+                    )
+                    for row in rows
+                )
+            return "\n".join(lines)
+        if name == "attach_account":
+            try:
+                entry = self.accounts.attach(args)
+            except AccountError as exc:
+                return "attach_account error: {0}".format(exc)
+            return "Linked {0} {1} for {2} (id {3}).".format(
+                entry.get("institution"),
+                entry.get("account_kind"),
+                entry.get("person"),
+                entry.get("id"),
+            )
+        if name == "weekly_money_report":
+            mode = str(args.get("mode") or "run").strip().lower()
+            if mode == "latest":
+                text = load_latest_markdown(self.reports_dir)
+                if not text.strip():
+                    return "No weekly report saved yet. Call weekly_money_report with mode=run."
+                return text
+            try:
+                result = run_weekly_money_report(
+                    accounts=self.accounts,
+                    spend=self.spend,
+                    directory=self.reports_dir,
+                )
+            except MoneyReportError as exc:
+                return "weekly_money_report error: {0}".format(exc)
+            return result["markdown"]
         if name == "pantry_update":
             return self.kitchen.pantry_update(
                 str(args.get("name") or ""),

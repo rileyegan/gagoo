@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import json
-from paths import WEB_UI_PATH
+from datetime import datetime
 
+from accounts import AccountRegistry
+from finance_api import FinanceApi
+from money_report import run_weekly_money_report
+from paths import WEB_UI_PATH
 from serve import ServeApp, SessionHub, resolve_bind, token_ok
 from serve import ServeError
+from spend import SpendQuery
 from transcripts import load_messages
 import pytest
 
@@ -68,3 +73,68 @@ def test_ui_file_exists():
     text = WEB_UI_PATH.read_text(encoding="utf-8")
     assert "Ask gagoo" in text
     assert "apple-mobile-web-app-capable" in text
+
+
+def test_finance_api_accounts_and_weekly_report(tmp_path):
+    token = "tokentokentokentoken12"
+    headers = {"Authorization": "Bearer {0}".format(token)}
+    accounts = AccountRegistry(tmp_path / "accounts.json")
+    rows = [
+        {
+            "Transaction Date": "01/06/2026",
+            "Description": "LOCAL CAFE",
+            "Amount": "-20.00",
+            "Type": "Sale",
+            "_household_category": "Dining and cafes",
+            "_household_subcategory": "Restaurants and cafes",
+            "_amalgamated": "Local Cafe",
+        }
+    ]
+    finance = FinanceApi(
+        accounts=accounts,
+        spend=SpendQuery(rows_loader=lambda: rows),
+        reports_dir=tmp_path / "reports",
+    )
+    hub = SessionHub(lambda: _DummySession(), "sys", sessions_dir=tmp_path / "sessions")
+    app = ServeApp(token, hub.ask, "<html/>", finance=finance)
+
+    status, _ctype, body = app.handle(
+        "POST",
+        "/api/accounts",
+        headers,
+        json.dumps(
+            {
+                "person": "riley",
+                "institution": "Chase",
+                "account_kind": "credit_card",
+                "last4": "4321",
+            }
+        ).encode("utf-8"),
+    )
+    assert status == 200
+    account_id = json.loads(body.decode("utf-8"))["account"]["id"]
+
+    status, _ctype, body = app.handle("GET", "/api/accounts", headers, b"")
+    assert status == 200
+    assert len(json.loads(body.decode("utf-8"))["accounts"]) == 1
+
+    # Force a known week window by writing through the helper used by the API path.
+    run_weekly_money_report(
+        accounts=accounts,
+        rows=rows,
+        directory=tmp_path / "reports",
+        today=datetime(2026, 1, 14),
+    )
+    status, _ctype, body = app.handle(
+        "GET", "/api/money/weekly-report", headers, b""
+    )
+    assert status == 200
+    data = json.loads(body.decode("utf-8"))
+    assert data["report"]["total"] == 20.0
+
+    status, _ctype, body = app.handle(
+        "DELETE", "/api/accounts/{0}".format(account_id), headers, b""
+    )
+    assert status == 200
+    status, _ctype, body = app.handle("GET", "/api/accounts", {}, b"")
+    assert status == 401
