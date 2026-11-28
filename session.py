@@ -21,7 +21,10 @@ SYSTEM_PROMPT = (
     "localhost. Do not send private file contents to web search. "
     "When remember/recall exist, save standing facts there and recall them "
     "instead of guessing. When query_spend exists, use it for money questions "
-    "and never invent amounts. When pantry tools exist, mark items out when "
+    "and never invent amounts. When best_card exists, call it before "
+    "recommending a card. Point values are assumptions from card_point_values. "
+    "Never claim to have read a statement file. refresh_ledger runs only after "
+    "the user says yes in that message. When pantry tools exist, mark items out when "
     "the user says they are out, and import_order for grocery lists or mail "
     "snippets — do not claim you logged into a grocery store. "
     "Never print http or https URLs in your reply. Terminals treat them as "
@@ -171,6 +174,9 @@ class ChatSession:
         return CommandResult("status", "Web search: off")
 
     def ask(self, user_text: str) -> str:
+        hub = getattr(self.dispatcher, "hub", None)
+        if hub is not None:
+            hub.user_text = user_text
         self.messages.append({"role": "user", "content": user_text})
         try:
             reply = chat_once(self.client, self.messages, self.tools, self.dispatcher)

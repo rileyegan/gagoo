@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.gagoo.ledger-weekly</string>
+  <key>WorkingDirectory</key>
+  <string>/Users/YOUR_USER/src/GitHub/gagoo</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/YOUR_USER/src/GitHub/gagoo/.venv/bin/python3</string>
+    <string>chat.py</string>
+    <string>--run-automation</string>
+    <string>ledger-weekly</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Weekday</key>
+    <integer>1</integer>
+    <key>Hour</key>
+    <integer>7</integer>
+    <key>Minute</key>
+    <integer>30</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/tmp/gagoo-ledger-weekly.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/gagoo-ledger-weekly.err</string>
+</dict>
+</plist>

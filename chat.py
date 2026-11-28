@@ -144,6 +144,16 @@ def parse_args(argv=None):
     parser.add_argument("--health", action="store_true", help="Enable habit/health notes")
     parser.add_argument("--sports", action="store_true", help="Enable gameday wrapper")
     parser.add_argument("--travel", action="store_true", help="Enable travel prefs")
+    parser.add_argument(
+        "--run-automation",
+        default="",
+        help="Run one ledger job and exit: ledger-weekly, ledger-inbox, card-facts-review, statement-reminders",
+    )
+    parser.add_argument(
+        "--launch-intake",
+        action="store_true",
+        help="Open datastuff's statement intake app and exit",
+    )
     return parser.parse_args(argv)
 
 
@@ -238,6 +248,16 @@ def _use_tui(args) -> bool:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    if args.run_automation:
+        from automations import run_automation
+
+        result = run_automation(args.run_automation)
+        print(result.summary)
+        return result.exit_code
+    if args.launch_intake:
+        from automations import launch_statement_intake
+
+        return launch_statement_intake()
     if args.gui:
         from gagoo import ensure_tk_python
 

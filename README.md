@@ -9,7 +9,7 @@ This is not an air-gapped box. The model runs on this Mac; you choose when anyth
 `roots.json` lists git checkouts on this machine. Indexing runs `git ls-files` **inside each root**, so that repo’s `.gitignore` still applies.
 
 - **In:** markdown, Python, `rules/*.gak`, Cursor `.mdc` (search only), toml/yaml, `requirements.txt`
-- **Out:** gitignored paths (including `statements/`), binaries, large dumps such as CSV, and `.gak` files **outside** `rules/`
+- **Out:** gitignored paths (including `statements/`, `statements-amended/`, `.gagoo/`, `roots.json`, and `rules/ledger.gak`), binaries, large dumps such as CSV, and `.gak` files **outside** `rules/`
 
 The embedding index lives in `.index/` (gitignored). It is not a second copy of those projects.
 
@@ -163,6 +163,34 @@ python3 repo_checks.py pii
 5. `python3 chat.py --web` once, then a session without `--web`.
 6. `python3 chat.py --serve --web --bind 127.0.0.1 --no-rules` — browser at http://127.0.0.1:8765/ accepts the printed token and replies.
 
+## Ledger
+
+With `--finance` (or `rules/ledger.gak`), gagoo reads datastuff's `statements-amended/ledger.sqlite` and answers with totals, counts, and card names. `query_spend` uses that database when the file is present, and the statement-folder loader when it is missing. The reply says which source it used.
+
+`best_card`, `missed_value`, `card_values`, and `ledger_status` are read-only. `refresh_ledger` files the drop folder and rebuilds the database only after you say yes in that message. It does not edit `scripts/card-benefits.json`.
+
+Scheduled jobs do not ask first:
+
+```bash
+# =============================================================================
+# COMMAND GLOSSARY — tools used in this script
+# -----
+# python3   Interpreter. Here: gagoo's Python, which then starts datastuff's.
+# =============================================================================
+
+# Run the Monday refresh once: file the drop folder, rebuild, screenshot benefit pages.
+# Writes a notice under .gagoo/ and does not change card-benefits.json.
+python3 chat.py --run-automation ledger-weekly
+
+# Open datastuff's drag-and-drop statement app.
+# Leaves gagoo and starts that app in this terminal.
+python3 chat.py --launch-intake
+```
+
+Datastuff scripts run under the interpreter in `.gagoo/settings.json` (`datastuff_python`). When that key is empty, gagoo uses `/opt/homebrew/bin/python3` if the file exists, then datastuff's `.venv/bin/python3`, then `python3`.
+
+`ledger-weekly` is Monday at 7:30 a.m. `ledger-inbox` runs when a PDF lands in datastuff's `statements/inbox`, after a short quiet period so a batch is one refresh. Both pass `--capture-benefits`. See `contrib/launchd/README.md`. If you load gagoo's Monday job, unload datastuff's `make ledger-schedule` job (`com.datastuff.refresh-ledger`).
+
 ## Version
 
 `VERSION` is the release number (`python3 chat.py --version`). `CHANGELOG.md` is a table: timestamp, type, notes, version, and whether that change bumped `VERSION`. The current `VERSION` must appear in at least one row with real notes and `Bumped` true. On pull requests that change other files, CI fails unless `VERSION` increases and the changelog has a row for the new number.
@@ -170,10 +198,11 @@ python3 repo_checks.py pii
 ## Privacy
 
 - Inference and the repo index stay on this machine.
-- `statements/` and other gitignored paths are not indexed.
+- `statements/`, `statements-amended/`, `.gagoo/`, `roots.json`, `rules/ledger.gak`, and other gitignored paths are not indexed.
 - This repo does not vendor copies of other checkouts.
 - `--web`, `--mcp`, and **File > Clone repository…**: query/tool arguments or the git URL can leave the machine.
-- `--serve` is token-auth and refuses `0.0.0.0`. Do not commit `.gagoo/` or `rules/life.gak`.
+- Ledger refreshes stay on this Mac except `--capture-benefits`, which opens each card's benefits page. `ledger-weekly` and `ledger-inbox` both pass that flag. gagoo does not read the saved page text.
+- `--serve` is token-auth and refuses `0.0.0.0`. Do not commit `.gagoo/`, `rules/life.gak`, or `rules/ledger.gak`.
 - Do not commit `.index/`, `.chats/`, `roots.json`, `mcp.json`, or model weights.
 - The `pii` CI job fails if tracked files look like they contain emails, phone numbers, SSNs, home-directory paths, or secrets.
 
@@ -194,6 +223,10 @@ python3 repo_checks.py pii
 | `repo_checks.py` | CI: `version` and `pii` checks |
 | `rules/*.gak` | Standing markdown; `alwaysApply: true` is required at session start |
 | `rules/life.gak.example` | Copy to gitignored `rules/life.gak` for household flags |
+| `rules/ledger.gak.example` | Copy to gitignored `rules/ledger.gak` for card and spend instructions |
+| `ledger.py` | Read-only ledger tools (`best_card`, `missed_value`, `card_values`, `ledger_status`) |
+| `automations.py` | Datastuff refresh jobs, checklist items, and phone notices |
+| `contrib/launchd/` | Example LaunchAgents for serve, Monday refresh, and the statement drop folder |
 | `session.py` | Shared slash commands and chat turn |
 | `index-repo.py` | Build `.index/` |
 | `roots.example.json` | Sample allowlist |
