@@ -17,7 +17,8 @@ QUERY_SPEND_TOOL = {
     "function": {
         "name": "query_spend",
         "description": (
-            "Household spend totals from local statement exports (datastuff). "
+            "Household spend totals from ledger.sqlite when that database exists, "
+            "otherwise from local statement exports (datastuff). "
             "Returns aggregates only — totals, counts, top merchants or categories. "
             "Do not invent amounts. Do not claim you read raw statement files."
         ),
@@ -256,22 +257,250 @@ def load_rows_from_datastuff(roots: Sequence[Dict[str, str]]) -> List[Dict[str, 
     return rows
 
 
+def _month_last_day(day: datetime) -> datetime:
+    month_start = day.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    next_month = (month_start + timedelta(days=32)).replace(day=1)
+    return next_month - timedelta(days=1)
+
+
+def covers_full_months(start: datetime, end: datetime) -> bool:
+    if start > end or start.day != 1:
+        return False
+    return end.date() == _month_last_day(end).date()
+
+
+def _like(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return "%{0}%".format(escaped.lower())
+
+
+def _category_label(parent: Any, sub: Any) -> str:
+    parent_s = str(parent or "").strip()
+    sub_s = str(sub or "").strip()
+    if parent_s and sub_s:
+        return "{0} · {1}".format(parent_s, sub_s)
+    return parent_s or sub_s or "Uncategorized"
+
+
+def format_groups(
+    start: datetime,
+    end: datetime,
+    kind: str,
+    total: float,
+    count: int,
+    groups: Sequence[Tuple[str, float, int]],
+    source: str,
+) -> str:
+    header = "Spend {0} to {1}: {2:.2f} across {3} purchase(s).".format(
+        start.strftime("%Y-%m-%d"),
+        end.strftime("%Y-%m-%d"),
+        total,
+        count,
+    )
+    if count <= 0:
+        body = header + " No matching purchases."
+    else:
+        lines = [header, "By {0}:".format(kind)]
+        for key, amt, n in groups:
+            lines.append("- {0}: {1:.2f} ({2})".format(key, amt, n))
+        body = "\n".join(lines)
+    return body + "\nSource: {0}.".format(source)
+
+
+def query_spend_db(db_path: Path, arguments: Dict[str, Any], today: Optional[datetime] = None) -> str:
+    """Aggregate purchases or monthly_by_category. Descriptions are not selected."""
+    from ledger import connect_ro
+
+    now = today if today is not None else datetime.now()
+    end_text = str(arguments.get("end") or "")
+    start_text = str(arguments.get("start") or "")
+    if end_text.strip():
+        end_dt = _parse_day(end_text, "end")
+    else:
+        end_dt = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if start_text.strip():
+        start_dt = _parse_day(start_text, "start")
+    else:
+        start_dt = end_dt - timedelta(days=30)
+    try:
+        n = int(arguments.get("top_n") or 8)
+    except (TypeError, ValueError):
+        n = 8
+    n = max(1, min(n, 20))
+    kind = str(arguments.get("rollup") or "category").strip().lower()
+    if kind not in ("category", "merchant", "week"):
+        return "query_spend: rollup must be category, merchant, or week."
+    category = str(arguments.get("category") or "").strip()
+    merchant = str(arguments.get("merchant") or "").strip()
+    use_monthly = (
+        kind == "category"
+        and not merchant
+        and covers_full_months(start_dt, end_dt)
+    )
+    groups: List[Tuple[str, float, int]] = []
+    total = 0.0
+    count = 0
+    source = "ledger.sqlite (purchases)"
+    conn = connect_ro(db_path)
+    try:
+        if use_monthly:
+            params: List[Any] = [
+                start_dt.strftime("%Y-%m"),
+                end_dt.strftime("%Y-%m"),
+            ]
+            cat_sql = ""
+            if category:
+                pattern = _like(category)
+                cat_sql = (
+                    " AND (lower(household_category) LIKE ? ESCAPE '\\'"
+                    " OR lower(ifnull(household_subcategory, '')) LIKE ? ESCAPE '\\'"
+                    " OR lower(household_category || ' ' || ifnull(household_subcategory, ''))"
+                    " LIKE ? ESCAPE '\\')"
+                )
+                params.extend([pattern, pattern, pattern])
+            found = conn.execute(
+                """
+                SELECT household_category, household_subcategory,
+                       ROUND(SUM(spend), 2) AS spend, SUM(purchases) AS purchases
+                FROM monthly_by_category
+                WHERE year_month >= ? AND year_month <= ?
+                {0}
+                GROUP BY household_category, household_subcategory
+                ORDER BY spend DESC
+                LIMIT ?
+                """.format(cat_sql),
+                tuple(params + [n]),
+            ).fetchall()
+            groups = [
+                (
+                    _category_label(row[0], row[1]),
+                    float(row[2] or 0),
+                    int(row[3] or 0),
+                )
+                for row in found
+            ]
+            total_row = conn.execute(
+                """
+                SELECT ROUND(SUM(spend), 2), SUM(purchases)
+                FROM monthly_by_category
+                WHERE year_month >= ? AND year_month <= ?
+                {0}
+                """.format(cat_sql),
+                tuple(params),
+            ).fetchone()
+            total = float(total_row[0] or 0) if total_row else 0.0
+            count = int(total_row[1] or 0) if total_row else 0
+            source = "ledger.sqlite (monthly_by_category)"
+        else:
+            where = ["date(transaction_date) >= date(?)", "date(transaction_date) <= date(?)"]
+            params = [start_dt.strftime("%Y-%m-%d"), end_dt.strftime("%Y-%m-%d")]
+            if category:
+                pattern = _like(category)
+                where.append(
+                    "(lower(household_category) LIKE ? ESCAPE '\\'"
+                    " OR lower(ifnull(household_subcategory, '')) LIKE ? ESCAPE '\\'"
+                    " OR lower(household_category || ' ' || ifnull(household_subcategory, ''))"
+                    " LIKE ? ESCAPE '\\')"
+                )
+                params.extend([pattern, pattern, pattern])
+            if merchant:
+                where.append("lower(amalgamated_merchant) LIKE ? ESCAPE '\\'")
+                params.append(_like(merchant))
+            if kind == "merchant":
+                key_sql = "ifnull(amalgamated_merchant, '(unknown)')"
+            elif kind == "week":
+                key_sql = (
+                    "'week of ' || date(transaction_date, '-' || "
+                    "((cast(strftime('%w', transaction_date) as integer) + 6) % 7) || ' days')"
+                )
+            else:
+                key_sql = (
+                    "CASE WHEN ifnull(household_subcategory, '') != '' "
+                    "THEN household_category || ' · ' || household_subcategory "
+                    "ELSE ifnull(household_category, 'Uncategorized') END"
+                )
+            found = conn.execute(
+                """
+                SELECT {key} AS bucket, ROUND(SUM(spend), 2) AS spend, COUNT(*) AS purchases
+                FROM purchases
+                WHERE {where}
+                GROUP BY bucket
+                ORDER BY spend DESC
+                LIMIT ?
+                """.format(key=key_sql, where=" AND ".join(where)),
+                tuple(params + [n]),
+            ).fetchall()
+            groups = [
+                (str(row[0] or "Uncategorized"), float(row[1] or 0), int(row[2] or 0))
+                for row in found
+            ]
+            total_row = conn.execute(
+                "SELECT ROUND(SUM(spend), 2), COUNT(*) FROM purchases WHERE {0}".format(
+                    " AND ".join(where)
+                ),
+                tuple(params),
+            ).fetchone()
+            total = float(total_row[0] or 0) if total_row else 0.0
+            count = int(total_row[1] or 0) if total_row else 0
+            source = "ledger.sqlite (purchases)"
+    finally:
+        conn.close()
+    return format_groups(start_dt, end_dt, kind, total, count, groups, source)
+
+
 class SpendQuery:
-    def __init__(self, rows_loader: Optional[RowsLoader] = None) -> None:
+    def __init__(
+        self,
+        rows_loader: Optional[RowsLoader] = None,
+        db_path: Optional[Path] = None,
+    ) -> None:
         self.rows_loader = rows_loader
+        self.db_path = Path(db_path) if db_path is not None else None
+
+    def _database(self) -> Optional[Path]:
+        if self.db_path is not None:
+            return self.db_path
+        try:
+            from roots import load_roots
+
+            root = datastuff_root_from_roots(load_roots())
+        except Exception:
+            root = datastuff_root_from_roots([])
+        if root is None:
+            return None
+        return root / "statements-amended" / "ledger.sqlite"
 
     def run(self, arguments: Dict[str, Any]) -> str:
-        try:
-            if self.rows_loader is None:
-                from roots import load_roots
-
-                rows = load_rows_from_datastuff(load_roots())
-            else:
+        if self.rows_loader is not None:
+            try:
                 rows = self.rows_loader()
-        except Exception as exc:
-            return "query_spend error: {0}".format(exc)
+                text = format_spend_report(
+                    rows,
+                    start=str(arguments.get("start") or ""),
+                    end=str(arguments.get("end") or ""),
+                    category=str(arguments.get("category") or ""),
+                    merchant=str(arguments.get("merchant") or ""),
+                    rollup=str(arguments.get("rollup") or "category"),
+                    top_n=int(arguments.get("top_n") or 8),
+                )
+            except ValueError as exc:
+                return "query_spend error: {0}".format(exc)
+            except Exception as exc:
+                return "query_spend error: {0}".format(exc)
+            return text + "\nSource: statement files."
+        db = self._database()
+        if db is not None and db.is_file() and db.stat().st_size > 0:
+            try:
+                return query_spend_db(db, arguments)
+            except ValueError as exc:
+                return "query_spend error: {0}".format(exc)
+            except Exception as exc:
+                return "query_spend error: {0}".format(exc)
         try:
-            return format_spend_report(
+            from roots import load_roots
+
+            rows = load_rows_from_datastuff(load_roots())
+            text = format_spend_report(
                 rows,
                 start=str(arguments.get("start") or ""),
                 end=str(arguments.get("end") or ""),
@@ -282,3 +511,6 @@ class SpendQuery:
             )
         except ValueError as exc:
             return "query_spend error: {0}".format(exc)
+        except Exception as exc:
+            return "query_spend error: {0}".format(exc)
+        return text + "\nSource: statement files (ledger.sqlite missing)."

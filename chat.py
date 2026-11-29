@@ -121,7 +121,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--finance",
         action="store_true",
-        help="Enable query_spend (reads local datastuff statement exports)",
+        help="Enable ledger tools and query_spend (local datastuff ledger)",
     )
     parser.add_argument(
         "--kitchen",
@@ -144,6 +144,17 @@ def parse_args(argv=None):
     parser.add_argument("--health", action="store_true", help="Enable habit/health notes")
     parser.add_argument("--sports", action="store_true", help="Enable gameday wrapper")
     parser.add_argument("--travel", action="store_true", help="Enable travel prefs")
+    parser.add_argument(
+        "--run-automation",
+        default="",
+        metavar="NAME",
+        help="Run one ledger automation and exit (ledger-weekly, ledger-inbox, card-facts-review, statement-reminders)",
+    )
+    parser.add_argument(
+        "--launch-intake",
+        action="store_true",
+        help="Open the datastuff statement intake app with gagoo's Python and exit",
+    )
     return parser.parse_args(argv)
 
 
@@ -238,6 +249,14 @@ def _use_tui(args) -> bool:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    if args.run_automation:
+        from automations import automation_main
+
+        return automation_main(args.run_automation)
+    if args.launch_intake:
+        from automations import intake_main
+
+        return intake_main()
     if args.gui:
         from gagoo import ensure_tk_python
 

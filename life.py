@@ -384,6 +384,24 @@ class HomeStore:
             lines.append("- [{0}] {1} ({2})".format(mark, item.get("text"), item.get("id")))
         return "\n".join(lines)
 
+    def open_texts(self, list_name: str) -> List[str]:
+        key = (list_name or "").strip()
+        try:
+            items = list((self.store.read().get("lists") or {}).get(key) or [])
+        except StoreError:
+            return []
+        found: List[str] = []
+        for item in items:
+            if isinstance(item, dict) and not item.get("done"):
+                found.append(str(item.get("text") or ""))
+        return found
+
+    def add_if_absent(self, list_name: str, text: str) -> str:
+        body = (text or "").strip()
+        if body and body in self.open_texts(list_name):
+            return "already on {0}.".format((list_name or "").strip())
+        return self.add(list_name, body)
+
 
 class HealthStore:
     def __init__(self, path: Optional[Path] = None) -> None:

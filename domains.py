@@ -20,6 +20,8 @@ from life import (
     TravelStore,
     run_gameday,
 )
+from automations import REFRESH_LEDGER_TOOL, run_refresh_from_chat
+from ledger import LEDGER_TOOLS, LEDGER_TOOL_NAMES, LedgerService
 from memory import MEMORY_TOOLS, MemoryStore
 from paths import STATE_DIR
 from spend import QUERY_SPEND_TOOL, SpendQuery
@@ -71,6 +73,8 @@ def domain_tool_schemas(flags: ToolFlags) -> List[Dict[str, Any]]:
         tools.extend(MEMORY_TOOLS)
     if flags.finance:
         tools.append(QUERY_SPEND_TOOL)
+        tools.extend(LEDGER_TOOLS)
+        tools.append(REFRESH_LEDGER_TOOL)
     if flags.kitchen:
         tools.extend(KITCHEN_TOOLS)
     if flags.calendar:
@@ -94,6 +98,7 @@ class DomainHub:
         state_dir: Optional[Path] = None,
         spend: Optional[SpendQuery] = None,
         gameday_fn: Optional[Callable[..., str]] = None,
+        ledger: Optional[LedgerService] = None,
     ) -> None:
         root = Path(state_dir) if state_dir is not None else STATE_DIR
         self.memory = MemoryStore(root / "memory.json")
@@ -104,6 +109,7 @@ class DomainHub:
         self.health = HealthStore(root / "health.json")
         self.travel = TravelStore(root / "travel.json")
         self.spend = spend if spend is not None else SpendQuery()
+        self.ledger = ledger if ledger is not None else LedgerService()
         self.gameday_fn = gameday_fn
 
     def dispatch(self, name: str, arguments: Dict[str, Any]) -> Optional[str]:
@@ -118,6 +124,10 @@ class DomainHub:
             )
         if name == "query_spend":
             return self.spend.run(args)
+        if name in LEDGER_TOOL_NAMES:
+            return self.ledger.run(name, args)
+        if name == "refresh_ledger":
+            return run_refresh_from_chat(args, home=self.home)
         if name == "pantry_update":
             return self.kitchen.pantry_update(
                 str(args.get("name") or ""),
