@@ -238,6 +238,41 @@ def filter_rows(
     return out
 
 
+def full_month_span(start: datetime, end: datetime) -> bool:
+    """True when the range covers whole calendar months, first day through last day."""
+    import calendar
+
+    if start.day != 1:
+        return False
+    last_day = calendar.monthrange(end.year, end.month)[1]
+    if end.day != last_day:
+        return False
+    return (start.year, start.month) <= (end.year, end.month)
+
+
+def format_monthly_category_report(
+    groups: Sequence[Tuple[str, float, int]],
+    start: datetime,
+    end: datetime,
+    top_n: int = 8,
+) -> str:
+    total = sum(amount for _label, amount, _count in groups)
+    count = sum(count for _label, _amount, count in groups)
+    header = "Spend {0} to {1}: {2:.2f} across {3} purchase(s).".format(
+        start.strftime("%Y-%m-%d"),
+        end.strftime("%Y-%m-%d"),
+        total,
+        count,
+    )
+    if not groups:
+        return header + " No matching purchases."
+    ranked = sorted(groups, key=lambda item: item[1], reverse=True)
+    lines = [header, "By category:"]
+    for label, amount, count in ranked[:top_n]:
+        lines.append("- {0}: {1:.2f} ({2})".format(label, amount, count))
+    return "\n".join(lines)
+
+
 def rollup_buckets(
     matched: Sequence[Tuple[Dict[str, Any], float, datetime]],
     kind: str,
@@ -468,29 +503,101 @@ def load_rows_from_datastuff(roots: Sequence[Dict[str, str]]) -> List[Dict[str, 
     return rows
 
 
+def _with_source(text: str, source: str) -> str:
+    if text.startswith("query_spend"):
+        return text
+    return "{0}\nSource: {1}.".format(text, source)
+
+
+def _report_from_rows(rows: Sequence[Dict[str, Any]], arguments: Dict[str, Any]) -> str:
+    return format_spend_report(
+        rows,
+        start=str(arguments.get("start") or ""),
+        end=str(arguments.get("end") or ""),
+        category=str(arguments.get("category") or ""),
+        merchant=str(arguments.get("merchant") or ""),
+        rollup=str(arguments.get("rollup") or "category"),
+        top_n=int(arguments.get("top_n") or 8),
+    )
+
+
+def _window(arguments: Dict[str, Any]) -> Tuple[datetime, datetime]:
+    now = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    end_text = str(arguments.get("end") or "")
+    start_text = str(arguments.get("start") or "")
+    end_dt = _parse_day(end_text, "end") if end_text.strip() else now
+    start_dt = _parse_day(start_text, "start") if start_text.strip() else end_dt - timedelta(days=30)
+    return start_dt, end_dt
+
+
+def report_from_ledger(db_path: Path, arguments: Dict[str, Any]) -> Tuple[str, str]:
+    """Spend text from ledger views. Returns (text, source name)."""
+    from ledger import monthly_category_rows, purchase_rows
+
+    rollup = str(arguments.get("rollup") or "category").strip().lower()
+    merchant = str(arguments.get("merchant") or "").strip()
+    start_dt, end_dt = _window(arguments)
+    if rollup == "category" and not merchant and full_month_span(start_dt, end_dt):
+        rows = monthly_category_rows(
+            db_path, start_dt.strftime("%Y-%m"), end_dt.strftime("%Y-%m")
+        )
+        needle = str(arguments.get("category") or "").strip().lower()
+        grouped: Dict[str, List[float]] = {}
+        for row in rows:
+            parent = str(row["household_category"] or "").strip()
+            sub = str(row["household_subcategory"] or "").strip()
+            label = "{0} · {1}".format(parent, sub) if parent and sub else (parent or "Uncategorized")
+            blob = "{0} {1}".format(parent, sub).lower()
+            if needle and needle not in blob and needle not in label.lower():
+                continue
+            bucket = grouped.setdefault(label, [0.0, 0.0])
+            bucket[0] += float(row["spend"] or 0)
+            bucket[1] += float(row["purchases"] or 0)
+        groups = [(label, vals[0], int(vals[1])) for label, vals in grouped.items()]
+        try:
+            limit = int(arguments.get("top_n") or 8)
+        except (TypeError, ValueError):
+            limit = 8
+        text = format_monthly_category_report(groups, start_dt, end_dt, top_n=max(1, min(limit, 20)))
+        return text, "ledger.sqlite monthly_by_category"
+    rows = purchase_rows(db_path)
+    return _report_from_rows(rows, arguments), "ledger.sqlite purchases"
+
+
 class SpendQuery:
-    def __init__(self, rows_loader: Optional[RowsLoader] = None) -> None:
+    def __init__(
+        self,
+        rows_loader: Optional[RowsLoader] = None,
+        db_path: Optional[Path] = None,
+        folder_loader: Optional[RowsLoader] = None,
+    ) -> None:
         self.rows_loader = rows_loader
+        self.db_path = db_path
+        self.folder_loader = folder_loader
 
     def run(self, arguments: Dict[str, Any]) -> str:
         try:
-            if self.rows_loader is None:
+            if self.rows_loader is not None:
+                rows = self.rows_loader()
+                return _with_source(_report_from_rows(rows, arguments), "statements folder")
+            db = self.db_path if self.db_path is not None else _default_ledger_db()
+            if db is not None and Path(db).is_file():
+                text, source = report_from_ledger(Path(db), arguments)
+                return _with_source(text, source)
+            if self.folder_loader is not None:
+                rows = self.folder_loader()
+            else:
                 from roots import load_roots
 
                 rows = load_rows_from_datastuff(load_roots())
-            else:
-                rows = self.rows_loader()
-        except Exception as exc:
-            return "query_spend error: {0}".format(exc)
-        try:
-            return format_spend_report(
-                rows,
-                start=str(arguments.get("start") or ""),
-                end=str(arguments.get("end") or ""),
-                category=str(arguments.get("category") or ""),
-                merchant=str(arguments.get("merchant") or ""),
-                rollup=str(arguments.get("rollup") or "category"),
-                top_n=int(arguments.get("top_n") or 8),
-            )
+            return _with_source(_report_from_rows(rows, arguments), "statements folder")
         except ValueError as exc:
             return "query_spend error: {0}".format(exc)
+        except Exception as exc:
+            return "query_spend error: {0}".format(exc)
+
+
+def _default_ledger_db() -> Optional[Path]:
+    from ledger import default_db_path
+
+    return default_db_path()

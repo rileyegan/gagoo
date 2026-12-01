@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.gagoo.ledger-inbox</string>
+  <key>WorkingDirectory</key>
+  <string>/Users/YOUR_USER/src/GitHub/gagoo</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/YOUR_USER/src/GitHub/gagoo/.venv/bin/python3</string>
+    <string>chat.py</string>
+    <string>--run-automation</string>
+    <string>ledger-inbox</string>
+  </array>
+  <key>WatchPaths</key>
+  <array>
+    <string>/Users/YOUR_USER/src/GitHub/datastuff/statements/inbox</string>
+  </array>
+  <key>ThrottleInterval</key>
+  <integer>45</integer>
+  <key>StandardOutPath</key>
+  <string>/tmp/gagoo-ledger-inbox.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/gagoo-ledger-inbox.err</string>
+</dict>
+</plist>

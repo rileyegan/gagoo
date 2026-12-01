@@ -15,6 +15,7 @@ mcp.json
 
 # Personal standing rules (may describe household facts)
 rules/life.gak
+rules/ledger.gak
 
 # Python
 __pycache__/

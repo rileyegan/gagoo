@@ -4,6 +4,7 @@ Each row is one change, newest first. **Type** is `added`, `changed`, `fixed`, `
 
 | Timestamp | Type | Notes | Version | Bumped |
 | --- | --- | --- | --- | --- |
+| 2026-12-01T16:20:00-06:00 | added | Read-only ledger tools and scheduled datastuff refreshes. Monday and the statement drop folder both rebuild the database and screenshot issuer benefit pages. Notices use counts and card names. | 0.4.2 | true |
 | 2026-11-18T16:50:00-06:00 | added | In-app Automations feature: catalog, enable/disable, run via Automations menu, `/api/automations`, and `run-automation.py`. Weekly money report is the first registered automation. | 0.4.1 | true |
 | 2026-11-18T16:45:00-06:00 | added | Household money automations in gagoo (not Cursor): attach/list bank and card metadata APIs for Riley and Celia, weekly Mon–Sun spend report CLI/API/Money menu, and a Monday launchd example. Never stores full card numbers. | 0.4.0 | true |
 | 2026-10-06T13:03:00+01:00 | fixed | Clone URL test splits the SSH user so the PII scanner does not treat it as an email. | 0.3.1 | false |

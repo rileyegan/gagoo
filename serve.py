@@ -17,6 +17,7 @@ from finance_api import FinanceApi
 from paths import (
     DEFAULT_SERVE_BIND,
     DEFAULT_SERVE_PORT,
+    NOTICES_PATH,
     SERVE_TOKEN_PATH,
     SESSIONS_DIR,
     WEB_UI_PATH,
@@ -138,18 +139,47 @@ class SessionHub:
             return reply
 
 
+def load_notices(path: Optional[Path] = None) -> Dict[str, Any]:
+    notice_path = Path(path) if path is not None else NOTICES_PATH
+    if not notice_path.is_file():
+        return {"notices": []}
+    try:
+        data = json.loads(notice_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"notices": []}
+    if not isinstance(data, dict):
+        return {"notices": []}
+    notices = data.get("notices")
+    if not isinstance(notices, list):
+        return {"notices": []}
+    clean = []
+    for item in notices[-20:]:
+        if not isinstance(item, dict):
+            continue
+        clean.append(
+            {
+                "at": str(item.get("at") or ""),
+                "level": str(item.get("level") or ""),
+                "summary": str(item.get("summary") or ""),
+            }
+        )
+    return {"notices": clean}
+
+
 class ServeApp:
     def __init__(
         self,
         token: str,
         ask: AskFn,
         ui_html: str,
+        notices_path: Optional[Path] = None,
         finance: Optional[FinanceApi] = None,
         automations: Optional[AutomationsApi] = None,
     ) -> None:
         self.token = token
         self.ask = ask
         self.ui_html = ui_html
+        self.notices_path = notices_path
         self.finance = finance if finance is not None else FinanceApi()
         self.automations = (
             automations if automations is not None else AutomationsApi()
@@ -184,6 +214,11 @@ class ServeApp:
             )
         if method == "GET" and route == "/api/health":
             return 200, "application/json", b'{"ok":true}'
+        if method == "GET" and route == "/api/notices":
+            if not token_ok(self.token, headers):
+                return 401, "application/json", b'{"error":"unauthorized"}'
+            payload = json.dumps(load_notices(self.notices_path)).encode("utf-8")
+            return 200, "application/json; charset=utf-8", payload
         if route.startswith("/api/automations"):
             if not token_ok(self.token, headers):
                 return 401, "application/json", b'{"error":"unauthorized"}'
