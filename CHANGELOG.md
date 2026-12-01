@@ -4,6 +4,8 @@ Each row is one change, newest first. **Type** is `added`, `changed`, `fixed`, `
 
 | Timestamp | Type | Notes | Version | Bumped |
 | --- | --- | --- | --- | --- |
+| 2026-11-18T16:50:00-06:00 | added | In-app Automations feature: catalog, enable/disable, run via Automations menu, `/api/automations`, and `run-automation.py`. Weekly money report is the first registered automation. | 0.4.1 | true |
+| 2026-11-18T16:45:00-06:00 | added | Household money automations in gagoo (not Cursor): attach/list bank and card metadata APIs for Riley and Celia, weekly Mon–Sun spend report CLI/API/Money menu, and a Monday launchd example. Never stores full card numbers. | 0.4.0 | true |
 | 2026-10-06T13:03:00+01:00 | fixed | Clone URL test splits the SSH user so the PII scanner does not treat it as an email. | 0.3.1 | false |
 | 2026-09-16T21:57:00-05:00 | added | Desktop IDE: git-tracked file tree, editor with save, clone or open a checkout from File, and a list of local chats with separate Question and Answer cards. No Agent mode. | 0.3.1 | true |
 | 2026-09-15T12:44:00-05:00 | added | Phone client (`chat.py --serve`): token-auth HTTP API, Home Screen web UI, persisted sessions, long-term memory, opt-in `query_spend`, kitchen and other life-domain stores, and a Pi Wake-on-LAN sidecar. | 0.3.0 | true |
