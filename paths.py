@@ -2,18 +2,45 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent
+APP_SUPPORT_NAME = "Gagoo"
+
+
+def is_frozen() -> bool:
+    """True when this process is the packaged Mac app, not a source checkout."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def bundle_root() -> Path:
+    """Read-only files: the source tree, or the packaged app's bundled data."""
+    meipass = getattr(sys, "_MEIPASS", "")
+    if is_frozen() and meipass:
+        return Path(meipass)
+    return Path(__file__).resolve().parent
+
+
+def state_root() -> Path:
+    """Writable chats and config. The app uses Application Support."""
+    if is_frozen():
+        root = Path.home() / "Library" / "Application Support" / APP_SUPPORT_NAME
+        root.mkdir(parents=True, exist_ok=True)
+        return root
+    return Path(__file__).resolve().parent
+
+
+REPO_ROOT = bundle_root()
+_STATE_ROOT = state_root()
 VERSION_PATH = REPO_ROOT / "VERSION"
 CHANGELOG_PATH = REPO_ROOT / "CHANGELOG.md"
-INDEX_DIR = REPO_ROOT / ".index"
+INDEX_DIR = _STATE_ROOT / ".index"
 INDEX_FILE = INDEX_DIR / "chunks.json"
-CHATS_DIR = REPO_ROOT / ".chats"
-ROOTS_PATH = REPO_ROOT / "roots.json"
+CHATS_DIR = _STATE_ROOT / ".chats"
+ROOTS_PATH = _STATE_ROOT / "roots.json"
 HOME_ROOT_ID = "gagoo"
 ROOTS_EXAMPLE_PATH = REPO_ROOT / "roots.example.json"
-MCP_PATH = REPO_ROOT / "mcp.json"
+MCP_PATH = _STATE_ROOT / "mcp.json"
 MCP_EXAMPLE_PATH = REPO_ROOT / "mcp.example.json"
 RULES_DIR_REL = "rules"
 INSTRUCTIONS_PATH = REPO_ROOT / RULES_DIR_REL / "instructions.gak"
@@ -22,7 +49,7 @@ LIFE_GAK_EXAMPLE_PATH = REPO_ROOT / RULES_DIR_REL / "life.gak.example"
 STANDING_RULES_MAX_CHARS = 100000
 
 # Gitignored local assistant state (transcripts, memory, domain stores, serve token).
-STATE_DIR = REPO_ROOT / ".gagoo"
+STATE_DIR = _STATE_ROOT / ".gagoo"
 SESSIONS_DIR = STATE_DIR / "sessions"
 MEMORY_PATH = STATE_DIR / "memory.json"
 KITCHEN_PATH = STATE_DIR / "kitchen.json"

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from chat import flags_from_args, parse_args, session_tools
+from chat import flags_from_args, parse_args, resolve_team_name, session_tools
 from tools import tool_names
 from version import __version__
 
@@ -62,3 +62,17 @@ def test_cli_version(capsys):
         parse_args(["--version"])
     assert exc.value.code == 0
     assert "gagoo {0}".format(__version__) in capsys.readouterr().out
+
+
+def test_default_team_is_general():
+    assert resolve_team_name(parse_args([])) == "general"
+
+
+def test_serve_and_assistant_boot_household():
+    assert resolve_team_name(parse_args(["--serve"])) == "household"
+    assert resolve_team_name(parse_args(["--assistant"])) == "household"
+
+
+def test_named_team_and_no_team():
+    assert resolve_team_name(parse_args(["--team", "household"])) == "household"
+    assert resolve_team_name(parse_args(["--no-team", "--team", "household"])) is None

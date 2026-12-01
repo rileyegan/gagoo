@@ -157,6 +157,7 @@ def run_qt(
     session: ChatSession,
     model: str,
     notices: Optional[List[str]] = None,
+    session_factory: Optional[object] = None,
 ) -> int:
     try:
         from PySide6.QtWidgets import QApplication
@@ -176,17 +177,27 @@ def run_qt(
     face.setPixelSize(14)
     app.setFont(face)
     app.setStyleSheet(stylesheet())
-    window = open_window(session, model, list(notices or []))
+    hub = DesktopHub(
+        session,
+        model,
+        notices=list(notices or []),
+        session_factory=session_factory,
+    )
+    window = open_window(session, model, list(notices or []), hub=hub)
+    window.watch_chat()
     window.resize(1100, 700)
     window.show()
     window.raise_()
     window.activateWindow()
     window.prompt.setFocus()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        hub.request_stop()
 
 
 def open_window(session, model, notices, hub=None):
-    from PySide6.QtCore import QSize, Qt, QThread, Signal
+    from PySide6.QtCore import QObject, QSize, Qt, Signal
     from PySide6.QtGui import QColor, QFont, QPalette
     from PySide6.QtWidgets import (
         QApplication,
@@ -208,16 +219,6 @@ def open_window(session, model, notices, hub=None):
         QVBoxLayout,
         QWidget,
     )
-
-    class AskThread(QThread):
-        done = Signal(object)
-
-        def __init__(self, hub: DesktopHub) -> None:
-            super().__init__()
-            self.hub = hub
-
-        def run(self) -> None:
-            self.done.emit(self.hub.complete())
 
     class PromptBox(QPlainTextEdit):
         def __init__(self, submit) -> None:
@@ -307,10 +308,31 @@ def open_window(session, model, notices, hub=None):
         def __init__(self, chat: ChatSession, model_name: str, notes: List[str], hub=None) -> None:
             super().__init__()
             self.hub = hub if hub is not None else DesktopHub(chat, model_name, notices=notes)
-            self._worker: Optional[AskThread] = None
+            self._pulse = None
             self.setWindowTitle("gagoo")
             self._build()
             self.render(self.hub.state())
+
+        def watch_chat(self) -> None:
+            """Repaint when the hidden terminal finishes a turn or opens a chat."""
+
+            class _Pulse(QObject):
+                ping = Signal()
+
+            self._pulse = _Pulse(self)
+            self._pulse.ping.connect(self._refresh_from_hub)
+            self.hub.set_on_change(self._pulse.ping.emit)
+
+        def _refresh_from_hub(self) -> None:
+            try:
+                state = self.hub.state()
+            except Exception:
+                return
+            self.render(state)
+
+        def closeEvent(self, event) -> None:
+            self.hub.request_stop()
+            super().closeEvent(event)
 
         def _build(self) -> None:
             root = QWidget()
@@ -613,16 +635,10 @@ def open_window(session, model, notices, hub=None):
                 self.render(self.hub.clone(str(url).strip(), dest))
 
         def _send(self) -> None:
-            if self._worker is not None and self._worker.isRunning():
+            if self.hub.state().get("busy"):
                 return
             text = self.prompt.toPlainText()
             self.prompt.clear()
-            state = self.hub.arm(text)
-            self.render(state)
-            if not self.hub.busy:
-                return
-            self._worker = AskThread(self.hub)
-            self._worker.done.connect(self.render)
-            self._worker.start()
+            self.render(self.hub.arm(text))
 
     return Window(session, model, notices, hub=hub)

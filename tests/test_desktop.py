@@ -46,8 +46,16 @@ def _hub(tmp_path: Path) -> DesktopHub:
     )
 
 
-def test_arm_shows_the_line_before_the_model_replies(tmp_path: Path) -> None:
-    hub = _hub(tmp_path)
+@pytest.fixture
+def hub(tmp_path: Path):
+    made = _hub(tmp_path)
+    try:
+        yield made
+    finally:
+        made.request_stop()
+
+
+def test_arm_shows_the_line_before_the_model_replies(hub: DesktopHub) -> None:
     state = hub.arm("hi can you read this")
     texts = [line["text"] for line in state["lines"]]
     assert "hi can you read this" in texts
@@ -55,8 +63,7 @@ def test_arm_shows_the_line_before_the_model_replies(tmp_path: Path) -> None:
     assert state["busy"] is True
 
 
-def test_new_chat_while_busy_keeps_the_old_one(tmp_path: Path) -> None:
-    hub = _hub(tmp_path)
+def test_new_chat_while_busy_keeps_the_old_one(hub: DesktopHub) -> None:
     hub.arm("hi can you read this")
     first_id = hub._inflight_id
     state = hub.new_chat()
@@ -75,8 +82,7 @@ def test_new_chat_while_busy_keeps_the_old_one(tmp_path: Path) -> None:
     assert [row["id"] for row in finished["chats"]] == [first_id, hub.chat_id]
 
 
-def test_open_order_stays_put_when_a_reply_lands(tmp_path: Path) -> None:
-    hub = _hub(tmp_path)
+def test_open_order_stays_put_when_a_reply_lands(hub: DesktopHub) -> None:
     first = hub.chat_id
     hub.new_chat()
     second = hub.chat_id
@@ -89,8 +95,7 @@ def test_open_order_stays_put_when_a_reply_lands(tmp_path: Path) -> None:
     assert [row["id"] for row in state["chats"] if row["active"]] == [first]
 
 
-def test_close_drops_an_empty_chat_and_keeps_the_others_in_order(tmp_path: Path) -> None:
-    hub = _hub(tmp_path)
+def test_close_drops_an_empty_chat_and_keeps_the_others_in_order(hub: DesktopHub) -> None:
     first = hub.chat_id
     hub.new_chat()
     second = hub.chat_id
@@ -108,8 +113,7 @@ def test_close_drops_an_empty_chat_and_keeps_the_others_in_order(tmp_path: Path)
     assert missing
 
 
-def test_close_keeps_a_transcript_that_has_a_message(tmp_path: Path) -> None:
-    hub = _hub(tmp_path)
+def test_close_keeps_a_transcript_that_has_a_message(hub: DesktopHub) -> None:
     first = hub.chat_id
     hub.arm("keep me")
     hub.complete()
@@ -121,8 +125,7 @@ def test_close_keeps_a_transcript_that_has_a_message(tmp_path: Path) -> None:
     assert any(message.get("content") == "keep me" for message in saved["messages"])
 
 
-def test_close_last_chat_opens_a_fresh_one(tmp_path: Path) -> None:
-    hub = _hub(tmp_path)
+def test_close_last_chat_opens_a_fresh_one(hub: DesktopHub) -> None:
     only = hub.chat_id
     state = hub.close_chat(only)
     assert [row["id"] for row in state["chats"]] != [only]
@@ -130,21 +133,29 @@ def test_close_last_chat_opens_a_fresh_one(tmp_path: Path) -> None:
     assert state["chats"][0]["active"] is True
 
 
-def test_existing_chats_open_oldest_first(tmp_path: Path) -> None:
+def test_saved_windows_restore_in_open_order(tmp_path: Path) -> None:
     store = tmp_path / "chats"
     older = chats.create(store, messages=[{"role": "user", "content": "older"}])
     newer = chats.create(store, messages=[{"role": "user", "content": "newer"}])
-    older["created_at"] = "2020-01-01T00:00:00+00:00"
-    newer["created_at"] = "2024-01-01T00:00:00+00:00"
-    chats.save(newer, store)
-    chats.save(older, store)
-    hub = _hub(tmp_path)
-    assert [row["id"] for row in hub.state()["chats"]] == [older["id"], newer["id"]]
-    assert hub.chat_id == newer["id"]
+    chats.save_windows([older["id"], newer["id"]], newer["id"], store)
+    hub = DesktopHub(
+        _FakeSession(),
+        model="qwen2.5:7b",
+        chats_dir=store,
+        roots_path=tmp_path / "roots.json",
+        repo_root=tmp_path,
+        session_factory=_FakeSession,
+    )
+    try:
+        assert [row["id"] for row in hub.state()["chats"]] == [older["id"], newer["id"]]
+        assert hub.chat_id == newer["id"]
+        texts = [line["text"] for line in hub.state()["lines"]]
+        assert "newer" in texts
+    finally:
+        hub.request_stop()
 
 
-def test_rename_stays_after_the_next_reply(tmp_path: Path) -> None:
-    hub = _hub(tmp_path)
+def test_rename_stays_after_the_next_reply(hub: DesktopHub) -> None:
     hub.arm("hello there")
     hub.complete()
     hub.rename_chat(hub.chat_id, "Admin notes")
@@ -154,8 +165,7 @@ def test_rename_stays_after_the_next_reply(tmp_path: Path) -> None:
     assert state["chats"][0]["id"]
 
 
-def test_order_by_name_then_back_to_opened(tmp_path: Path) -> None:
-    hub = _hub(tmp_path)
+def test_order_by_name_then_back_to_opened(hub: DesktopHub) -> None:
     first = hub.chat_id
     hub.rename_chat(first, "Zebra")
     hub.new_chat()
@@ -168,7 +178,7 @@ def test_order_by_name_then_back_to_opened(tmp_path: Path) -> None:
     assert [row["id"] for row in opened["chats"]] == [first, second]
 
 
-def test_highlight_follows_the_chat_you_open(tmp_path: Path, monkeypatch) -> None:
+def test_highlight_follows_the_chat_you_open(hub: DesktopHub, monkeypatch) -> None:
     pytest.importorskip("PySide6")
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtCore import Qt
@@ -176,7 +186,6 @@ def test_highlight_follows_the_chat_you_open(tmp_path: Path, monkeypatch) -> Non
     from desktop_qt import open_window
 
     app = QApplication.instance() or QApplication([])
-    hub = _hub(tmp_path)
     hub.new_chat()
     hub.new_chat()
     first_new = hub.open_ids[1]
@@ -193,7 +202,7 @@ def test_highlight_follows_the_chat_you_open(tmp_path: Path, monkeypatch) -> Non
     window.close()
 
 
-def test_right_click_opens_the_chat_menu(tmp_path: Path, monkeypatch) -> None:
+def test_right_click_opens_the_chat_menu(hub: DesktopHub, monkeypatch) -> None:
     pytest.importorskip("PySide6")
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtCore import QEvent, QPointF, Qt
@@ -202,7 +211,6 @@ def test_right_click_opens_the_chat_menu(tmp_path: Path, monkeypatch) -> None:
     from desktop_qt import open_window
 
     app = QApplication.instance() or QApplication([])
-    hub = _hub(tmp_path)
     window = open_window(hub.session, "qwen2.5:7b", [], hub=hub)
     opened = []
     window._chat_menu = lambda chat_id, pos: opened.append(chat_id)

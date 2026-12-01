@@ -70,7 +70,7 @@ def ensure_tk_python() -> None:
         os.execv(exe, [exe, script] + sys.argv[1:])
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and not getattr(sys, "frozen", False):
     ensure_tk_python()
 
 import chats
@@ -769,6 +769,8 @@ class GagooWindow:
                 repo_enabled=self._template.repo_enabled,
                 mcp_tools=self._template.mcp_tools,
                 system_prompt=self._system_only()[0].get("content"),
+                flags=self._template.flags.copy(),
+                crew=getattr(self._template, "crew", None),
             )
         if web_enabled is not None:
             session.web_enabled = web_enabled
@@ -1254,11 +1256,17 @@ def run_gui(
     session: ChatSession,
     model: str,
     notices: Optional[List[str]] = None,
+    session_factory: Optional[Callable[[], ChatSession]] = None,
 ) -> int:
     """Open the desktop app. Its own window, drawn with Qt."""
     from desktop_qt import run_qt
 
-    return run_qt(session, model, notices=notices)
+    return run_qt(
+        session,
+        model,
+        notices=notices,
+        session_factory=session_factory,
+    )
 
 
 if __name__ == "__main__":

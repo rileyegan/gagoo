@@ -4,8 +4,9 @@ import asyncio
 import threading
 
 import chats
+from ollama_client import DESKTOP_MODEL_UNAVAILABLE
 from session import ChatSession
-from tui import GagooApp
+from tui import GagooApp, _desktop_model_line
 from version import __version__
 
 
@@ -59,6 +60,14 @@ async def _until(pilot, pred, rounds=40):
             return
         await pilot.pause(0.05)
     assert pred()
+
+
+def test_desktop_transcript_hides_the_serve_command():
+    raw = "Cannot reach Ollama at http://127.0.0.1:11434. Is `ollama serve` running?"
+    shown = _desktop_model_line(raw)
+    assert shown == DESKTOP_MODEL_UNAVAILABLE
+    assert "ollama serve" not in shown
+    assert _desktop_model_line("team general: answer from files") == "team general: answer from files"
 
 
 def test_tui_composes_header_and_prompt(tmp_path):

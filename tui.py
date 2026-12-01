@@ -3,13 +3,16 @@
 Each open chat is an agent window (a tab). A reply keeps running in its
 window while another chat is open. Closing a window leaves the transcript
 in .chats/ so it can be reopened.
+
+The desktop window runs this same app with no terminal on screen.
 """
 
 from __future__ import annotations
 
 import asyncio
+import threading
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -22,7 +25,8 @@ from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerState
 
 import chats
-from paths import CHATS_DIR
+from ollama_client import DESKTOP_MODEL_UNAVAILABLE
+from paths import CHATS_DIR, OLLAMA_HOST
 from session import HELP_TEXT, ChatSession
 from version import __version__
 
@@ -36,6 +40,17 @@ BUSY_NOTE = (
     "This chat is still replying. ctrl+n opens another chat "
     "and leaves this one running."
 )
+
+
+def _desktop_model_line(text: str) -> str:
+    """Keep the terminal command out of the desktop transcript."""
+    if (
+        "ollama serve" in text
+        or text.startswith("Cannot reach Ollama")
+        or text.startswith("Ollama is not running")
+    ):
+        return DESKTOP_MODEL_UNAVAILABLE
+    return text
 NO_HISTORY = (
     "No closed chats. ctrl+w closes this window and keeps its transcript."
 )
@@ -48,6 +63,25 @@ def _pane_id(chat_id: str) -> str:
 
 def _has_user(session: ChatSession) -> bool:
     return any(message.get("role") == "user" for message in session.messages)
+
+
+def _display_rows(rows: List[dict], sort: str) -> List[dict]:
+    """Chat list order for the desktop window. Open order stays on disk."""
+    if sort == "name":
+        return sorted(
+            rows,
+            key=lambda row: (
+                str(row.get("title") or "").casefold(),
+                row.get("id") or "",
+            ),
+        )
+    if sort == "updated":
+        return sorted(
+            rows,
+            key=lambda row: (row.get("updated_at") or "", row.get("id") or ""),
+            reverse=True,
+        )
+    return list(rows)
 
 
 def _intro(web_enabled: bool) -> str:
@@ -274,6 +308,8 @@ class GagooApp(App[int]):
         notices: Optional[List[str]] = None,
         chats_dir: Optional[Path] = None,
         session_factory: Optional[Callable[[], ChatSession]] = None,
+        on_desktop_change: Optional[Callable[[], None]] = None,
+        ready_event: Optional[threading.Event] = None,
         **kwargs,
     ) -> None:
         super().__init__(**kwargs)
@@ -282,6 +318,9 @@ class GagooApp(App[int]):
         self.notices = list(notices or [])
         self.chats_dir = Path(chats_dir) if chats_dir is not None else CHATS_DIR
         self._session_factory = session_factory
+        self.on_desktop_change = on_desktop_change
+        self._ready_event = ready_event
+        self._sort = "opened"
         self._panes: dict = {}
         self._loading = False
         self._notices_pending = True
@@ -299,15 +338,22 @@ class GagooApp(App[int]):
             yield Static(self._status_text(), id="status")
 
     async def on_mount(self) -> None:
-        self._window_lock = asyncio.Lock()
-        self.query_one("#prompt", Input).focus()
-        async with self._window_lock:
-            await self._restore_unlocked()
-        self._refresh_status()
-        self._refresh_header()
-        self._sync_prompt(focus=True)
-        if self._startup_pane is not None:
-            self.call_after_refresh(self._run_startup)
+        try:
+            self._window_lock = asyncio.Lock()
+            loaded = chats.load_windows(self.chats_dir)
+            sort = str(loaded.get("sort") or "opened")
+            self._sort = sort if sort in chats.CHAT_SORTS else "opened"
+            self.query_one("#prompt", Input).focus()
+            async with self._window_lock:
+                await self._restore_unlocked()
+            self._refresh_status()
+            self._refresh_header()
+            self._sync_prompt(focus=True)
+            if self._startup_pane is not None:
+                self.call_after_refresh(self._run_startup)
+        finally:
+            if self._ready_event is not None:
+                self._ready_event.set()
 
     def _agents(self) -> TabbedContent:
         return self.query_one("#agents", TabbedContent)
@@ -336,6 +382,7 @@ class GagooApp(App[int]):
                 mcp_tools=list(template.mcp_tools),
                 system_prompt=_system_text(template),
                 flags=template.flags.copy(),
+                crew=getattr(template, "crew", None),
             )
         session.startup_prompt = None
         return session
@@ -473,6 +520,7 @@ class GagooApp(App[int]):
             self._sync_prompt(focus=True)
             self._refresh_status()
             self._refresh_header()
+            self._notify_desktop()
 
     async def action_close_chat(self) -> None:
         pane = self._active()
@@ -480,6 +528,7 @@ class GagooApp(App[int]):
             return
         if pane.busy:
             self._mount_system(pane, BUSY_NOTE)
+            self._notify_desktop()
             return
         if self._window_lock is None:
             self._window_lock = asyncio.Lock()
@@ -504,6 +553,7 @@ class GagooApp(App[int]):
         self._sync_prompt(focus=True)
         self._refresh_status()
         self._refresh_header()
+        self._notify_desktop()
 
     def action_reopen_chat(self) -> None:
         rows = self._closed_rows()
@@ -511,6 +561,7 @@ class GagooApp(App[int]):
             pane = self._active()
             if pane is not None:
                 self._mount_system(pane, NO_HISTORY)
+                self._notify_desktop()
             return
         self.push_screen(HistoryScreen(rows), self._on_history_picked)
 
@@ -537,6 +588,7 @@ class GagooApp(App[int]):
             self._sync_prompt(focus=True)
             self._refresh_status()
             self._refresh_header()
+            self._notify_desktop()
 
     def action_next_window(self) -> None:
         self._cycle(1)
@@ -585,6 +637,7 @@ class GagooApp(App[int]):
             list(self._panes.keys()),
             active.chat_id if active is not None else "",
             self.chats_dir,
+            sort=self._sort,
         )
 
     def _persist(self, pane: AgentWindow) -> None:
@@ -600,6 +653,7 @@ class GagooApp(App[int]):
             self.chats_dir,
         )
         self._retitle(pane)
+        self._notify_desktop()
 
     def _pane_title(self, pane: AgentWindow) -> str:
         title = chats.title_from_messages(pane.session.messages)
@@ -686,6 +740,7 @@ class GagooApp(App[int]):
         self._sync_prompt(focus=True)
         self._refresh_status()
         self._refresh_header()
+        self._notify_desktop()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         pane = self._active()
@@ -693,40 +748,204 @@ class GagooApp(App[int]):
             return
         line = event.value.strip()
         event.input.value = ""
-        if line == "/new":
-            self.run_worker(
-                self.action_new_chat(),
-                name="cmd-new",
-                exclusive=False,
-                exit_on_error=False,
-            )
-            return
-        if line == "/close":
-            self.run_worker(
-                self.action_close_chat(),
-                name="cmd-close",
-                exclusive=False,
-                exit_on_error=False,
-            )
-            return
-        if line in ("/history", "/open"):
+        self.run_worker(
+            self.apply_input_line(line),
+            name="input-line",
+            group="input-line",
+            exclusive=False,
+            exit_on_error=False,
+        )
+
+    async def apply_input_line(self, line: str) -> str:
+        """Handle one prompt line. Used by the terminal and the desktop bridge."""
+        pane = self._active()
+        if pane is None or pane.busy:
+            return "empty"
+        text = line.strip()
+        if text == "/new":
+            await self.action_new_chat()
+            return "status"
+        if text == "/close":
+            await self.action_close_chat()
+            return "status"
+        if text in ("/history", "/open"):
             self.action_reopen_chat()
-            return
-        result = pane.session.handle_command(line)
+            return "status"
+        result = pane.session.handle_command(text)
         if result.kind == "empty":
-            return
+            return "empty"
         if result.kind == "exit":
-            self.action_quit()
-            return
+            return "exit"
         if result.kind == "status":
-            text = result.text
-            if line in ("/help", "/?"):
-                text = text + "\n" + WINDOW_HELP
-            self._mount_system(pane, text)
+            shown = result.text
+            if text in ("/help", "/?"):
+                shown = shown + "\n" + WINDOW_HELP
+            self._mount_system(pane, shown)
             self._refresh_status()
             self._persist(pane)
-            return
+            return "status"
         self._launch_ask(pane, result.text, show_user=True)
+        return "prompt"
+
+    async def desktop_new_chat(self) -> Dict[str, object]:
+        await self.action_new_chat()
+        return self.build_desktop_snapshot()
+
+    async def desktop_select(self, chat_id: str) -> Dict[str, object]:
+        pane = self._panes.get(chat_id)
+        if pane is None or self._active() is pane:
+            return self.build_desktop_snapshot()
+        if self._window_lock is None:
+            self._window_lock = asyncio.Lock()
+        async with self._window_lock:
+            self._agents().active = pane.id or ""
+            self._save_windows()
+            self._sync_prompt(focus=True)
+            self._refresh_status()
+            self._refresh_header()
+        self._notify_desktop()
+        return self.build_desktop_snapshot()
+
+    async def desktop_close(self, chat_id: str) -> Dict[str, object]:
+        pane = self._panes.get(chat_id)
+        if pane is None:
+            return self.build_desktop_snapshot()
+        if pane.busy:
+            self._mount_system(pane, BUSY_NOTE)
+            self._notify_desktop()
+            return self.build_desktop_snapshot()
+        if self._window_lock is None:
+            self._window_lock = asyncio.Lock()
+        async with self._window_lock:
+            await self._close_unlocked(pane)
+        return self.build_desktop_snapshot()
+
+    def desktop_rename(self, chat_id: str, title: str) -> Dict[str, object]:
+        cleaned = " ".join(str(title or "").split())
+        if not cleaned or chat_id not in self._panes:
+            return self.build_desktop_snapshot()
+        if len(cleaned) > 80:
+            cleaned = cleaned[:80].rstrip()
+        try:
+            record = chats.load(chat_id, self.chats_dir)
+        except chats.ChatError:
+            return self.build_desktop_snapshot()
+        record["title"] = cleaned
+        record["title_locked"] = True
+        chats.save(record, self.chats_dir)
+        self._notify_desktop()
+        return self.build_desktop_snapshot()
+
+    def desktop_set_sort(self, mode: str) -> Dict[str, object]:
+        if mode not in chats.CHAT_SORTS:
+            return self.build_desktop_snapshot()
+        self._sort = mode
+        self._save_windows()
+        self._notify_desktop()
+        return self.build_desktop_snapshot()
+
+    async def submit_line(self, line: str) -> Dict[str, object]:
+        kind = await self.apply_input_line(line)
+        snap = self.build_desktop_snapshot()
+        if kind == "exit":
+            snap = dict(snap)
+            snap["quit"] = True
+            self.call_later(self.action_quit)
+        return snap
+
+    def build_desktop_snapshot(self) -> Dict[str, object]:
+        """Chat state for the Qt window. Transcript text comes from this app."""
+        pane = self._active()
+        active_id = pane.chat_id if pane is not None else ""
+        lines = self._pane_lines(pane) if pane is not None else []
+        listed: Dict[str, dict] = {}
+        try:
+            listed = {
+                str(row.get("id") or ""): row for row in chats.list_chats(self.chats_dir)
+            }
+        except Exception:
+            listed = {}
+        rows = []
+        open_ids: List[str] = []
+        busy_ids: List[str] = []
+        for chat_id, item in self._panes.items():
+            open_ids.append(chat_id)
+            if item.busy:
+                busy_ids.append(chat_id)
+            row = listed.get(chat_id) or {}
+            title = str(row.get("title") or self._pane_title(item))
+            rows.append(
+                {
+                    "id": chat_id,
+                    "title": title,
+                    "active": chat_id == active_id,
+                    "model": row.get("model") or self.model_name,
+                    "created_at": row.get("created_at") or "",
+                    "updated_at": row.get("updated_at") or "",
+                }
+            )
+        status = ""
+        if pane is not None:
+            status = pane.session.status_line()
+        elif hasattr(self.session, "status_line"):
+            status = self.session.status_line()
+        sort = self._sort if self._sort in chats.CHAT_SORTS else "opened"
+        if pane is not None and pane.busy:
+            inflight = pane.chat_id
+        elif busy_ids:
+            inflight = busy_ids[0]
+        else:
+            inflight = ""
+        return {
+            "version": __version__,
+            "model": self.model_name,
+            "status": status,
+            "ollama": OLLAMA_HOST,
+            "busy": bool(pane is not None and pane.busy),
+            "busy_ids": busy_ids,
+            "inflight_id": inflight,
+            "sort": sort,
+            "chats": _display_rows(rows, sort),
+            "open_ids": open_ids,
+            "lines": lines,
+            "active_id": active_id,
+            "quit": False,
+        }
+
+    def _pane_lines(self, pane: AgentWindow) -> List[dict]:
+        try:
+            children = list(self._transcript(pane).children)
+        except NoMatches:
+            return []
+        lines = []
+        for child in children:
+            classes = child.classes
+            if "message-label" in classes:
+                continue
+            text = str(getattr(child, "content", "") or "")
+            if "message-user" in classes:
+                kind = "you"
+            elif "message-assistant" in classes:
+                kind = "gagoo"
+            elif "message-system" in classes:
+                kind = "system"
+                if text == "Gagoo is thinking…":
+                    text = "Waiting on the model…"
+                elif self.on_desktop_change is not None:
+                    text = _desktop_model_line(text)
+            else:
+                continue
+            lines.append({"kind": kind, "text": text})
+        return lines
+
+    def _notify_desktop(self) -> None:
+        callback = self.on_desktop_change
+        if callback is None:
+            return
+        try:
+            callback()
+        except Exception:
+            return
 
     def _sync_prompt(self, focus: bool = False) -> None:
         try:
@@ -765,6 +984,7 @@ class GagooApp(App[int]):
         pane.thinking = thinking
         self._transcript(pane).mount(thinking)
         self._transcript(pane).scroll_end(animate=False)
+        self._notify_desktop()
         chat_id = pane.chat_id
 
         def work(cid: str = chat_id, body: str = text) -> str:
@@ -803,6 +1023,7 @@ class GagooApp(App[int]):
         self._persist(pane)
         self._sync_prompt()
         self._refresh_status()
+        self._notify_desktop()
 
 
 def run_tui(

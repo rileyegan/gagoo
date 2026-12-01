@@ -1,0 +1,23 @@
+{
+  "id": "general",
+  "ask": "Tracked files, local edits, office documents, bugs, checks, and the Chicago forecast task.",
+  "flags": ["documents", "edits"],
+  "workers": [
+    {
+      "id": "repo",
+      "brief": "Answer from tracked files. Search before guessing a path. Local edits use local-edits.",
+      "skills": [
+        "search-repo",
+        "find-root-cause",
+        "verify-before-done",
+        "local-edits",
+        "chicago-forecast"
+      ]
+    },
+    {
+      "id": "documents",
+      "brief": "Read, create, and edit docx, pdf, pptx, and xlsx files in an allowlisted repo.",
+      "skills": ["docx", "pdf", "pptx", "xlsx"]
+    }
+  ]
+}

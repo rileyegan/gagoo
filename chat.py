@@ -15,7 +15,7 @@ from mcp_client import (
     load_mcp_config,
     mcp_tools_to_ollama,
 )
-from ollama_client import OllamaClient, OllamaError
+from ollama_client import OllamaClient, OllamaError, ensure_ollama
 from paths import (
     DEFAULT_MODEL,
     DEFAULT_SERVE_BIND,
@@ -34,6 +34,9 @@ from rules import (
     compose_system_prompt,
     load_standing_rules,
 )
+from catalog import SkillError
+from crew import open_crew
+from teams import TeamError, apply_team_flags
 from serve import (
     ServeApp,
     ServeError,
@@ -144,6 +147,16 @@ def parse_args(argv=None):
     parser.add_argument("--health", action="store_true", help="Enable habit/health notes")
     parser.add_argument("--sports", action="store_true", help="Enable gameday wrapper")
     parser.add_argument("--travel", action="store_true", help="Enable travel prefs")
+    parser.add_argument(
+        "--team",
+        default=None,
+        help="Seat team to boot: general (files, edits, documents) or household",
+    )
+    parser.add_argument(
+        "--no-team",
+        action="store_true",
+        help="One prompt with every alwaysApply .gak body (no seat routing)",
+    )
     return parser.parse_args(argv)
 
 
@@ -203,9 +216,23 @@ def build_dispatcher(
     )
 
 
+def resolve_team_name(args) -> Optional[str]:
+    """Which team boots. ``--no-team`` keeps the single prompt."""
+    if args.no_team:
+        return None
+    if args.team:
+        return args.team
+    if args.serve or args.assistant:
+        return "household"
+    return "general"
+
+
 def repl(session: ChatSession) -> int:
     print("gagoo {0} — local Ollama ({1})".format(__version__, session.client.model))
-    print("Tools: {0}".format(", ".join(tool_names(session.tools)) or "(none)"))
+    if session.crew is not None:
+        print(session.status_line())
+    else:
+        print("Tools: {0}".format(", ".join(tool_names(session.tools)) or "(none)"))
     print("Type /help for commands. /quit to exit.")
     while True:
         try:
@@ -257,7 +284,7 @@ def main(argv=None) -> int:
                 "MCP is on, but mcp.json lists no servers. "
                 "Cursor's Google Workspace MCP is a different process and is not used here."
             )
-    client = OllamaClient(host=args.host, model=args.model)
+    client = OllamaClient(host=args.host, model=args.model, autostart=bool(args.gui))
     dispatcher = build_dispatcher(client, mcp_bundle)
     prompt = SYSTEM_PROMPT
     web_enabled = args.web
@@ -274,7 +301,6 @@ def main(argv=None) -> int:
             print(exc, file=sys.stderr)
             return 1
         prompt = compose_system_prompt(SYSTEM_PROMPT, standing)
-        notices.append(standing.summary())
         if standing.web_search:
             web_enabled = True
             notices.append(
@@ -286,8 +312,25 @@ def main(argv=None) -> int:
     flags = flags_from_args(args, standing)
     flags.web = web_enabled
     flags.mcp_ollama_tools = mcp_ollama
+    crew = None
+    team_name = resolve_team_name(args)
+    if team_name:
+        try:
+            crew = open_crew(team_name, STATE_DIR)
+        except (SkillError, TeamError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        apply_team_flags(crew.team, flags)
+        if standing is None or not standing.run_at_start or crew.startup_assignment() is None:
+            startup_prompt = None
+        notices.append("team {0}: {1}".format(crew.team.id, crew.team.ask))
+        prompt = SYSTEM_PROMPT
+    elif standing is not None:
+        notices.append(standing.summary())
     if web_enabled and WEB_WARNING not in notices:
         notices.append(WEB_WARNING)
+    if args.gui:
+        ensure_ollama(args.host)
     session = ChatSession(
         client=client,
         dispatcher=dispatcher,
@@ -297,6 +340,7 @@ def main(argv=None) -> int:
         system_prompt=prompt,
         startup_prompt=startup_prompt,
         flags=flags.copy(),
+        crew=crew,
     )
 
     def make_session() -> ChatSession:
@@ -308,6 +352,7 @@ def main(argv=None) -> int:
             mcp_tools=mcp_ollama,
             system_prompt=prompt,
             flags=flags.copy(),
+            crew=crew,
         )
 
     try:
@@ -339,7 +384,12 @@ def main(argv=None) -> int:
         if args.gui:
             from gagoo import run_gui
 
-            return run_gui(session, args.model, notices=notices)
+            return run_gui(
+                session,
+                args.model,
+                notices=notices,
+                session_factory=make_session,
+            )
         if _use_tui(args):
             from tui import run_tui
 

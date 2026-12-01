@@ -7,6 +7,9 @@ def test_default_tools_have_repo_not_web_or_mcp():
     names = tool_names(enabled_tools(repo=True, web=False, mcp_ollama_tools=None))
     assert "search_repo" in names
     assert "read_repo_file" in names
+    assert "read_docx" not in names
+    assert "run_shell" not in names
+    assert "create_file" not in names
     assert "web_search" not in names
     assert "fetch_url" not in names
     assert "query_spend" not in names

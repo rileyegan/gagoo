@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional
 
+from documents import DOCUMENT_NAMES, DOCUMENT_TOOLS, run_document_tool
 from domains import DomainHub, ToolFlags, domain_tool_schemas
+from edits import EDIT_NAMES, EDIT_TOOLS, run_edit_tool
 from indexer import (
     IndexError_,
     format_search_hits,
@@ -112,6 +114,10 @@ def enabled_tools(
     if flags.web:
         tools.extend([WEB_SEARCH_TOOL, FETCH_URL_TOOL])
     tools.extend(domain_tool_schemas(flags))
+    if flags.documents:
+        tools.extend(DOCUMENT_TOOLS)
+    if flags.edits:
+        tools.extend(EDIT_TOOLS)
     if flags.mcp_ollama_tools:
         tools.extend(flags.mcp_ollama_tools)
     return tools
@@ -168,6 +174,10 @@ class ToolDispatcher:
                 return self.web_fn(str(arguments.get("query") or ""))
             if name == "fetch_url":
                 return self.fetch_fn(str(arguments.get("url") or ""))
+            if name in DOCUMENT_NAMES:
+                return run_document_tool(name, arguments, self.roots_loader())
+            if name in EDIT_NAMES:
+                return run_edit_tool(name, arguments, self.roots_loader())
             if name.startswith("mcp_") and self.mcp_call:
                 return self.mcp_call(name, arguments)
             return "Unknown tool: {0}".format(name)

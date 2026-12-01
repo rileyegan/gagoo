@@ -39,6 +39,8 @@ class ToolFlags:
         health: bool = False,
         sports: bool = False,
         travel: bool = False,
+        documents: bool = False,
+        edits: bool = False,
         mcp_ollama_tools: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
         self.repo = repo
@@ -52,6 +54,8 @@ class ToolFlags:
         self.health = health
         self.sports = sports
         self.travel = travel
+        self.documents = documents
+        self.edits = edits
         self.mcp_ollama_tools = list(mcp_ollama_tools or [])
 
     def enable_assistant(self) -> None:
@@ -78,6 +82,8 @@ class ToolFlags:
             health=self.health,
             sports=self.sports,
             travel=self.travel,
+            documents=self.documents,
+            edits=self.edits,
             mcp_ollama_tools=list(self.mcp_ollama_tools),
         )
 

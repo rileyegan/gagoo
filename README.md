@@ -36,6 +36,25 @@ This repo ships `rules/instructions.gak` with `alwaysApply: true`, and `rules/te
 
 Restart the TUI after edits. `--no-rules` skips all of this.
 
+## Teams (`--team`)
+
+A team is a roster of seats. Each seat may use skills from `skills/<name>/SKILL.md`. The file follows the public [Agent Skills](https://agentskills.io/specification) layout: `name` and `description` are the index, and the body is loaded only for the seat that takes the ask. `allowed-tools` is that seat's tool list.
+
+```bash
+python3 chat.py                  # team general
+python3 chat.py --team household
+python3 chat.py --serve          # team household
+python3 chat.py --no-team        # one prompt, every alwaysApply .gak body
+```
+
+`general` answers from tracked files and has a documents seat for docx, pdf, pptx, and xlsx. `local-edits` can create a text file, apply a unified diff, read git status and diff, check Python syntax, and run one local command. `find-root-cause` and `verify-before-done` follow two MIT practices from [obra/superpowers](https://github.com/obra/superpowers) (systematic debugging, and checking before claiming done), rewritten for `search_repo` and `read_repo_file`. The upstream skill text is not copied. See `skills/NOTICE.md`. The same team runs the standing Chicago forecast when `rules/test-chicago-weather.gak` turns web search on.
+
+`household` routes money to `query-spend`, the pantry and grocery lists to the pantry seat, and standing facts to `remember-fact`. Those procedures come from `rules/life.gak.example`. Calendar, mail, health, sports, and travel stay on `--no-team` until they have skills.
+
+Seats hand off with one line: `ROUTE`, `DO`, `TRACE`, `EP`, `FACT`. The reply is returned before an episode is written under `.gagoo/episodes/`. Every third new episode, a historian pass replaces `.gagoo/facts.txt` and does not edit `skills/`. A `life.gak` body is not pasted into a team prompt. `--no-team` keeps that body, and it keeps MCP tools in the prompt. A team still receives MCP tool schemas on the chosen seat when `--mcp` is on.
+
+The docx, pdf, pptx, and xlsx jobs are reimplemented here with python-docx (MIT), pypdf (BSD-3-Clause), python-pptx (MIT), and openpyxl (MIT). The anthropics/skills text and scripts are not included. Hosted automation skill lists are not included either: the license is unclear, and the skills call a remote server. Document and edit tools turn on with the general team. `--no-team` does not turn them on.
+
 Cursor’s Google Workspace / browser MCP servers live inside Cursor. This agent does not inherit them. Attach your own stdio MCP servers in `mcp.json` if you want MCP tools here.
 
 ## Install
@@ -99,15 +118,22 @@ python3 index-repo.py
 # A reply still running keeps its tab. Falls back to a gagoo> prompt if not a TTY.
 python3 chat.py
 
-# Print the VERSION file (gagoo 0.3.11)
+# Print the VERSION file (gagoo 0.4.3)
 python3 chat.py --version
 
 # Same UI, but enable web search and public URL fetch (query text leaves the machine)
 python3 chat.py --web
 
 # Desktop app: its own window, file tree on the left, terminal on the right.
-# Qt draws it. Tk on this Mac cannot. This does not open a browser.
+# Qt draws it. The chat behind that window is the same Textual agent as
+# chat.py, started headless in this process. Tk on this Mac cannot draw
+# the window, and this does not open a browser. If the local model server
+# is down, the window starts it in the background and leaves it running.
 python3 gagoo.py
+
+# Installable app for this Mac (ad-hoc signed; no Developer ID):
+# packaging/make_dmg.sh writes dist/Gagoo.app and dist/Gagoo.dmg.
+# Drag Gagoo onto Applications. Control-click the icon and choose Open the first time.
 
 # Line-oriented prompt instead of the full-screen UI
 python3 chat.py --plain
@@ -123,7 +149,7 @@ cp mcp.example.json mcp.json
 python3 chat.py --mcp
 ```
 
-In the TUI, the IDE, or the REPL: `/help` lists commands, `/quit` exits, `/web on` and `/web off` toggle web search for that chat. `ctrl+c` also quits the terminal UI. In the terminal UI, `/new` (`ctrl+n`) opens another agent window, `/close` (`ctrl+w`) closes the current window and keeps that chat on disk, and `/history` (`ctrl+o`) reopens a closed one. Open windows are restored the next time you start the TUI. A chat that is still replying stays in its window while you start another. A standing webSearch task still runs at startup, in its own tab when another chat is already open. In the IDE, **File > Clone repository…** runs `git clone` into a folder you pick (the URL leaves this machine) and adds that checkout to `roots.json`. **File > Open existing checkout…** only needs a local `.git` folder. Neither copies the project into this repo. The tree shows **git-tracked files only**. Chats from the terminal UI and the IDE are stored in `.chats/` (gitignored). Closing a terminal tab leaves that file in place. The IDE is not Cursor Agent: it does not apply patches or edit the tree for you.
+In the TUI, the IDE, or the REPL: `/help` lists commands, `/quit` exits, `/web on` and `/web off` toggle web search for that chat. `ctrl+c` also quits the terminal UI. In the terminal UI, `/new` (`ctrl+n`) opens another agent window, `/close` (`ctrl+w`) closes the current window and keeps that chat on disk, and `/history` (`ctrl+o`) reopens a closed one. Open windows are restored the next time you start the TUI or the desktop. A chat that is still replying stays in its window while you start another. A standing webSearch task still runs at startup, in its own tab when another chat is already open. The desktop uses that same agent, hidden, so you only see the Qt window. In the IDE, **File > Clone repository…** runs `git clone` into a folder you pick (the URL leaves this machine) and adds that checkout to `roots.json`. **File > Open existing checkout…** only needs a local `.git` folder. Neither copies the project into this repo. The tree shows **git-tracked files only**. Chats from the terminal UI and the IDE are stored in `.chats/` (gitignored). Closing a terminal tab leaves that file in place. The IDE is not Cursor Agent: it does not apply patches or edit the tree for you.
 
 ### iPhone (personal Home Screen app)
 
@@ -186,10 +212,11 @@ python3 repo_checks.py pii
 | `chat.py` | Entry point: terminal UI (default), `--gui` IDE, `--plain` REPL, or `--serve` phone API |
 | `serve.py` | Token-auth HTTP API and session hub used by `--serve` |
 | `web/index.html` | Mobile Home Screen UI |
-| `tui.py` | Full-screen Textual UI with one tab per open chat |
+| `tui.py` | Full-screen Textual UI with one tab per open chat. The desktop runs this headless. |
+| `tui_bridge.py` | Starts that UI on a background thread and hands chat state to the Qt window |
 | `gagoo.py` | Starts the desktop app; `python3 gagoo.py` |
 | `desktop_qt.py` | That window (Qt). File tree left, terminal right, Bluey party palette |
-| `desktop.py` | Chat, file tree, and editor state for the window |
+| `desktop.py` | File tree and editor for the window. Chat comes from the hidden terminal. |
 | `workspace.py` | Tracked file tree, read/write, clone, open existing checkout |
 | `chats.py` | Local chat threads under `.chats/` |
 | `wake_proxy.py` | Pi sidecar: Wake-on-LAN then reverse-proxy to the Mac |
@@ -197,6 +224,9 @@ python3 repo_checks.py pii
 | `CHANGELOG.md` | Table of changes (timestamp, type, notes, version, bumped) |
 | `repo_checks.py` | CI: `version` and `pii` checks |
 | `rules/*.gak` | Standing markdown; `alwaysApply: true` is required at session start |
+| `skills/*/SKILL.md` | Skill catalog. Description is the index. The body loads for one seat. |
+| `skills/NOTICE.md` | Upstream practices the catalog follows |
+| `teams/*.json` | Seats and the skills each seat may use |
 | `rules/life.gak.example` | Copy to gitignored `rules/life.gak` for household flags |
 | `session.py` | Shared slash commands and chat turn |
 | `index-repo.py` | Build `.index/` |

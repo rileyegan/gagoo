@@ -1,0 +1,22 @@
+{
+  "id": "household",
+  "ask": "Money, pantry, recipes, and standing facts.",
+  "flags": ["finance", "kitchen", "memory"],
+  "workers": [
+    {
+      "id": "spend",
+      "brief": "Answer money questions from query_spend totals.",
+      "skills": ["query-spend"]
+    },
+    {
+      "id": "pantry",
+      "brief": "Update the pantry, import grocery lists, and save recipes.",
+      "skills": ["pantry-out", "import-order", "recipe-save"]
+    },
+    {
+      "id": "memory",
+      "brief": "Store and recall standing facts about the household.",
+      "skills": ["remember-fact"]
+    }
+  ]
+}

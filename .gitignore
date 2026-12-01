@@ -22,6 +22,9 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+build/
+dist/
+packaging/Gagoo.spec
 *.egg-info/
 
 .DS_Store

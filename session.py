@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 from typing import Any, Dict, List, Optional
+
+from crew import Crew
 from urllib.parse import urlparse
 
 from agent_loop import run_agent_loop
@@ -107,6 +109,7 @@ class ChatSession:
         system_prompt: Optional[str] = None,
         startup_prompt: Optional[str] = None,
         flags: Optional[ToolFlags] = None,
+        crew: Optional[Crew] = None,
     ) -> None:
         self.client = client
         self.dispatcher = dispatcher
@@ -129,6 +132,9 @@ class ChatSession:
             {"role": "system", "content": prompt}
         ]
         self.tools = session_tools(flags=self.flags)
+        self.crew = crew
+        self.last_seat = ""
+        self.last_tool_names: Optional[List[str]] = None
 
     def rebuild_tools(self) -> None:
         self.flags.web = self.web_enabled
@@ -137,10 +143,18 @@ class ChatSession:
         self.tools[:] = session_tools(flags=self.flags)
 
     def status_line(self) -> str:
-        names = tool_names(self.tools)
-        return "web {0} · tools: {1}".format(
-            "on" if self.web_enabled else "off",
-            ", ".join(names) if names else "(none)",
+        web = "on" if self.web_enabled else "off"
+        if self.crew is None:
+            names = tool_names(self.tools)
+            return "web {0} · tools: {1}".format(
+                web, ", ".join(names) if names else "(none)"
+            )
+        seat = self.last_seat or "-"
+        if self.last_tool_names is None:
+            return "team {0} · seat {1} · web {2}".format(self.crew.team.id, seat, web)
+        shown = ", ".join(self.last_tool_names) if self.last_tool_names else "(none)"
+        return "team {0} · seat {1} · web {2} · tools: {3}".format(
+            self.crew.team.id, seat, web, shown
         )
 
     def handle_command(self, line: str) -> CommandResult:
@@ -171,6 +185,8 @@ class ChatSession:
         return CommandResult("status", "Web search: off")
 
     def ask(self, user_text: str) -> str:
+        if self.crew is not None:
+            return self._ask_crew(user_text)
         self.messages.append({"role": "user", "content": user_text})
         try:
             reply = chat_once(self.client, self.messages, self.tools, self.dispatcher)
@@ -179,4 +195,28 @@ class ChatSession:
             raise
         reply = without_clickable_urls(reply)
         self.messages.append({"role": "assistant", "content": reply})
+        return reply
+
+    def _ask_crew(self, user_text: str) -> str:
+        history = [
+            {"role": item["role"], "content": str(item.get("content") or "")}
+            for item in self.messages
+            if item.get("role") in ("user", "assistant")
+        ]
+
+        def chat_fn(messages, tools):
+            return self.client.chat(messages, tools=tools)
+
+        turn = self.crew.complete(
+            user_text,
+            history,
+            chat_fn,
+            self.dispatcher.dispatch,
+            self.flags,
+        )
+        reply = without_clickable_urls(turn.reply)
+        self.messages.append({"role": "user", "content": user_text})
+        self.messages.append({"role": "assistant", "content": reply})
+        self.last_seat = turn.agent
+        self.last_tool_names = list(turn.tools)
         return reply

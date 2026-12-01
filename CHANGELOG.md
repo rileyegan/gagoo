@@ -4,6 +4,11 @@ Each row is one change, newest first. **Type** is `added`, `changed`, `fixed`, `
 
 | Timestamp | Type | Notes | Version | Bumped |
 | --- | --- | --- | --- | --- |
+| 2026-11-27T00:22:00-06:00 | fixed | The desktop window starts the local model server when nothing is listening, and the chat no longer tells you to run a terminal command. | 0.4.3 | true |
+| 2026-11-26T23:42:00-06:00 | added | Local docx, pdf, pptx, and xlsx tools on a documents seat, plus create file, unified diff, git status and diff, Python syntax checks, and one local command. Gitignored paths stay refused. | 0.4.2 | true |
+| 2026-11-26T23:40:00-06:00 | added | Packaged Mac app writes chats to Application Support and ships as dist/Gagoo.dmg. This Mac ad-hoc signs it. A Developer ID certificate is what notarizes it for other Macs. | 0.4.1 | true |
+| 2026-11-26T23:25:00-06:00 | added | Skill catalog, general and household teams, and a speech-act handoff. The reply returns before the episode is written. Every third episode updates standing facts. | 0.4.0 | true |
+| 2026-11-26T22:45:00-06:00 | changed | The desktop window runs the same terminal agent as `chat.py`, hidden inside the process, so replies, startup tasks, and open chats stay in step. | 0.3.12 | true |
 | 2026-11-14T02:28:00-06:00 | fixed | “Type here” sits on the prompt box instead of a sky bar above the whole row. | 0.3.11 | true |
 | 2026-11-14T02:25:00-06:00 | changed | Desktop type is Avenir Next at one size scale. The file editor keeps a monospace face. | 0.3.10 | true |
 | 2026-11-14T02:22:00-06:00 | fixed | Right-click on a desktop chat opens Rename, Copy chat id, and Chat info. The click was rebuilding the row before the menu could open. | 0.3.9 | true |
