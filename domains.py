@@ -20,11 +20,14 @@ from life import (
     TravelStore,
     run_gameday,
 )
-from automations import REFRESH_LEDGER_TOOL, run_refresh_from_chat
+from accounts import AccountError, AccountRegistry
+from automations import AUTOMATION_TOOLS, AutomationError, AutomationsHub
 from ledger import LEDGER_TOOLS, LEDGER_TOOL_NAMES, LedgerService
+from ledger_jobs import REFRESH_LEDGER_TOOL, run_refresh_from_chat
 from memory import MEMORY_TOOLS, MemoryStore
 from paths import STATE_DIR
-from spend import QUERY_SPEND_TOOL, SpendQuery
+from money_report import load_latest_markdown
+from spend import FINANCE_TOOLS, SpendQuery
 
 
 class ToolFlags:
@@ -34,6 +37,7 @@ class ToolFlags:
         web: bool = False,
         memory: bool = False,
         finance: bool = False,
+        automations: bool = False,
         kitchen: bool = False,
         calendar: bool = False,
         email: bool = False,
@@ -47,6 +51,7 @@ class ToolFlags:
         self.web = web
         self.memory = memory
         self.finance = finance
+        self.automations = automations
         self.kitchen = kitchen
         self.calendar = calendar
         self.email = email
@@ -58,6 +63,7 @@ class ToolFlags:
 
     def enable_assistant(self) -> None:
         self.memory = True
+        self.automations = True
         self.kitchen = True
         self.calendar = True
         self.email = True
@@ -71,8 +77,10 @@ def domain_tool_schemas(flags: ToolFlags) -> List[Dict[str, Any]]:
     tools: List[Dict[str, Any]] = []
     if flags.memory:
         tools.extend(MEMORY_TOOLS)
+    if flags.automations or flags.finance:
+        tools.extend(AUTOMATION_TOOLS)
     if flags.finance:
-        tools.append(QUERY_SPEND_TOOL)
+        tools.extend(FINANCE_TOOLS)
         tools.extend(LEDGER_TOOLS)
         tools.append(REFRESH_LEDGER_TOOL)
     if flags.kitchen:
@@ -110,6 +118,14 @@ class DomainHub:
         self.travel = TravelStore(root / "travel.json")
         self.spend = spend if spend is not None else SpendQuery()
         self.ledger = ledger if ledger is not None else LedgerService()
+        self.accounts = AccountRegistry(root / "accounts.json")
+        self.reports_dir = root / "reports"
+        self.automations = AutomationsHub(
+            state_dir=root,
+            accounts=self.accounts,
+            spend=self.spend,
+            reports_dir=self.reports_dir,
+        )
         self.gameday_fn = gameday_fn
 
     def dispatch(self, name: str, arguments: Dict[str, Any]) -> Optional[str]:
@@ -122,12 +138,81 @@ class DomainHub:
             return self.memory.forget(
                 str(args.get("id") or ""), str(args.get("query") or "")
             )
+        if name == "list_automations":
+            return self.automations.format_list(str(args.get("category") or ""))
+        if name == "set_automation":
+            try:
+                enabled = args.get("enabled")
+                if enabled is None:
+                    raise AutomationError("enabled is required")
+                row = self.automations.set_enabled(
+                    str(args.get("id") or ""), bool(enabled)
+                )
+            except AutomationError as exc:
+                return "set_automation error: {0}".format(exc)
+            return "{0}: enabled={1}".format(
+                row["id"], "on" if row["enabled"] else "off"
+            )
+        if name == "run_automation":
+            try:
+                result = self.automations.run(str(args.get("id") or ""))
+            except AutomationError as exc:
+                return "run_automation error: {0}".format(exc)
+            payload = result.get("result") or {}
+            markdown = payload.get("markdown")
+            if markdown:
+                return markdown
+            return "{0}: {1}".format(result.get("id"), result.get("summary"))
         if name == "query_spend":
             return self.spend.run(args)
         if name in LEDGER_TOOL_NAMES:
             return self.ledger.run(name, args)
         if name == "refresh_ledger":
             return run_refresh_from_chat(args, home=self.home)
+        if name == "list_accounts":
+            person = str(args.get("person") or "")
+            lines = self.accounts.summary_lines()
+            if person.strip():
+                rows = self.accounts.list_accounts(person=person)
+                if not rows:
+                    return "No accounts linked for {0}.".format(person.strip().lower())
+                return "\n".join(
+                    "- {0}: {1} {2} (····{3})".format(
+                        row.get("person"),
+                        row.get("institution"),
+                        row.get("account_kind"),
+                        row.get("last4") or "????",
+                    )
+                    for row in rows
+                )
+            return "\n".join(lines)
+        if name == "attach_account":
+            try:
+                entry = self.accounts.attach(args)
+            except AccountError as exc:
+                return "attach_account error: {0}".format(exc)
+            return "Linked {0} {1} for {2} (id {3}).".format(
+                entry.get("institution"),
+                entry.get("account_kind"),
+                entry.get("person"),
+                entry.get("id"),
+            )
+        if name == "weekly_money_report":
+            mode = str(args.get("mode") or "run").strip().lower()
+            if mode == "latest":
+                text = load_latest_markdown(self.reports_dir)
+                if not text.strip():
+                    return (
+                        "No weekly report saved yet. "
+                        "Run automation weekly-money-report (or weekly_money_report mode=run)."
+                    )
+                return text
+            try:
+                result = self.automations.run("weekly-money-report")
+            except AutomationError as exc:
+                return "weekly_money_report error: {0}".format(exc)
+            payload = result.get("result") or {}
+            return str(payload.get("markdown") or result.get("summary") or "")
         if name == "pantry_update":
             return self.kitchen.pantry_update(
                 str(args.get("name") or ""),

@@ -54,6 +54,85 @@ QUERY_SPEND_TOOL = {
     },
 }
 
+WEEKLY_MONEY_REPORT_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "weekly_money_report",
+        "description": (
+            "Convenience wrapper for the in-app weekly-money-report automation "
+            "(completed Mon–Sun week). Prefer run_automation with that id when "
+            "talking about automations. Writes under .gagoo/reports/. Aggregates only."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "description": "run (rebuild and save) or latest (read last saved report)",
+                },
+            },
+        },
+    },
+}
+
+ATTACH_ACCOUNT_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "attach_account",
+        "description": (
+            "Link a household bank or card for Riley or Celia. "
+            "Metadata only: person, institution, kind, optional last4. "
+            "Never accept full card numbers, routing numbers, CVV, or passwords."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "person": {
+                    "type": "string",
+                    "description": "riley, celia, or household",
+                },
+                "institution": {"type": "string"},
+                "account_kind": {
+                    "type": "string",
+                    "description": "credit_card, checking, savings, or other",
+                },
+                "last4": {"type": "string", "description": "Optional four digits only"},
+                "label": {"type": "string"},
+                "notes": {"type": "string"},
+                "source": {
+                    "type": "string",
+                    "description": "statement_drop (default) or open_banking (pending)",
+                },
+            },
+            "required": ["person", "institution", "account_kind"],
+        },
+    },
+}
+
+LIST_ACCOUNTS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "list_accounts",
+        "description": "List linked household bank/card accounts (metadata only).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "person": {
+                    "type": "string",
+                    "description": "Optional filter: riley, celia, or household",
+                },
+            },
+        },
+    },
+}
+
+FINANCE_TOOLS = [
+    QUERY_SPEND_TOOL,
+    WEEKLY_MONEY_REPORT_TOOL,
+    ATTACH_ACCOUNT_TOOL,
+    LIST_ACCOUNTS_TOOL,
+]
+
 _PAYMENT_TYPES = {"payment"}
 _PAYMENT_CATEGORIES = {"credit card payments"}
 
@@ -160,6 +239,148 @@ def filter_rows(
     return out
 
 
+def rollup_buckets(
+    matched: Sequence[Tuple[Dict[str, Any], float, datetime]],
+    kind: str,
+    top_n: int = 8,
+) -> List[Dict[str, Any]]:
+    """Ranked spend buckets for category, merchant, or week."""
+    buckets: Dict[str, float] = defaultdict(float)
+    bucket_n: Dict[str, int] = defaultdict(int)
+    for row, amt, when in matched:
+        if kind == "merchant":
+            key = merchant_name(row)
+        elif kind == "week":
+            key = "week of {0}".format(week_monday(when).strftime("%Y-%m-%d"))
+        else:
+            key = category_name(row)
+        buckets[key] += amt
+        bucket_n[key] += 1
+    ranked = sorted(buckets.items(), key=lambda item: item[1], reverse=True)[:top_n]
+    return [
+        {"name": key, "amount": round(amt, 2), "count": bucket_n[key]}
+        for key, amt in ranked
+    ]
+
+
+def previous_week_window(
+    today: Optional[datetime] = None,
+) -> Tuple[datetime, datetime, datetime, datetime]:
+    """Return (this_start, this_end, prior_start, prior_end) for Mon–Sun weeks.
+
+    ``this`` is the most recently completed calendar week (Mon–Sun) before
+    ``today``. ``prior`` is the week before that.
+    """
+    now = today if today is not None else datetime.now()
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    this_monday = week_monday(day)
+    # If today is Monday, the completed week ended yesterday (Sunday).
+    # Otherwise use the Monday of the current week as the start of "next",
+    # so the completed week is the prior Mon–Sun.
+    if day.weekday() == 0:
+        this_end = day - timedelta(days=1)
+        this_start = week_monday(this_end)
+    else:
+        this_end = this_monday - timedelta(days=1)
+        this_start = week_monday(this_end)
+    prior_end = this_start - timedelta(days=1)
+    prior_start = week_monday(prior_end)
+    return this_start, this_end, prior_start, prior_end
+
+
+def build_weekly_money_report(
+    rows: Sequence[Dict[str, Any]],
+    account_lines: Optional[Sequence[str]] = None,
+    top_n: int = 8,
+    today: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Structured weekly household spend summary for automation / API / GUI."""
+    this_start, this_end, prior_start, prior_end = previous_week_window(today=today)
+    n = max(1, min(int(top_n or 8), 20))
+    this_matched = filter_rows(rows, this_start, this_end)
+    prior_matched = filter_rows(rows, prior_start, prior_end)
+    this_total = round(sum(amt for _r, amt, _w in this_matched), 2)
+    prior_total = round(sum(amt for _r, amt, _w in prior_matched), 2)
+    delta = round(this_total - prior_total, 2)
+    payload: Dict[str, Any] = {
+        "kind": "weekly_money_report",
+        "week_start": this_start.strftime("%Y-%m-%d"),
+        "week_end": this_end.strftime("%Y-%m-%d"),
+        "prior_week_start": prior_start.strftime("%Y-%m-%d"),
+        "prior_week_end": prior_end.strftime("%Y-%m-%d"),
+        "total": this_total,
+        "purchase_count": len(this_matched),
+        "prior_total": prior_total,
+        "prior_purchase_count": len(prior_matched),
+        "delta_vs_prior": delta,
+        "by_category": rollup_buckets(this_matched, "category", top_n=n),
+        "by_merchant": rollup_buckets(this_matched, "merchant", top_n=n),
+        "accounts": list(account_lines or []),
+        "generated_at": (today or datetime.now()).strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    return payload
+
+
+def format_weekly_money_report(payload: Dict[str, Any]) -> str:
+    """Markdown body for the weekly money talk."""
+    lines = [
+        "# Weekly money report",
+        "",
+        "Week **{0}** to **{1}**.".format(
+            payload.get("week_start"), payload.get("week_end")
+        ),
+        "",
+        "- Spend: `{0:.2f}` across {1} purchase(s).".format(
+            float(payload.get("total") or 0),
+            int(payload.get("purchase_count") or 0),
+        ),
+        "- Prior week ({0} to {1}): `{2:.2f}` ({3} purchase(s)).".format(
+            payload.get("prior_week_start"),
+            payload.get("prior_week_end"),
+            float(payload.get("prior_total") or 0),
+            int(payload.get("prior_purchase_count") or 0),
+        ),
+        "- Change vs prior: `{0:+.2f}`.".format(float(payload.get("delta_vs_prior") or 0)),
+        "",
+        "## By category",
+    ]
+    cats = list(payload.get("by_category") or [])
+    if not cats:
+        lines.append("- No matching purchases.")
+    else:
+        for row in cats:
+            lines.append(
+                "- {0}: `{1:.2f}` ({2})".format(
+                    row.get("name"), float(row.get("amount") or 0), row.get("count")
+                )
+            )
+    lines.extend(["", "## By merchant"])
+    merchants = list(payload.get("by_merchant") or [])
+    if not merchants:
+        lines.append("- No matching purchases.")
+    else:
+        for row in merchants:
+            lines.append(
+                "- {0}: `{1:.2f}` ({2})".format(
+                    row.get("name"), float(row.get("amount") or 0), row.get("count")
+                )
+            )
+    lines.extend(["", "## Linked accounts"])
+    accounts = list(payload.get("accounts") or [])
+    if not accounts:
+        lines.append("- No accounts linked yet.")
+    else:
+        lines.extend(str(item) for item in accounts)
+    lines.extend(
+        [
+            "",
+            "_Totals only. Raw statement files are not copied into gagoo._",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def format_spend_report(
     rows: Sequence[Dict[str, Any]],
     start: str = "",
@@ -198,21 +419,12 @@ def format_spend_report(
     )
     if not matched:
         return header + " No matching purchases."
-    buckets: Dict[str, float] = defaultdict(float)
-    bucket_n: Dict[str, int] = defaultdict(int)
-    for row, amt, when in matched:
-        if kind == "merchant":
-            key = merchant_name(row)
-        elif kind == "week":
-            key = "week of {0}".format(week_monday(when).strftime("%Y-%m-%d"))
-        else:
-            key = category_name(row)
-        buckets[key] += amt
-        bucket_n[key] += 1
-    ranked = sorted(buckets.items(), key=lambda item: item[1], reverse=True)[:n]
+    ranked = rollup_buckets(matched, kind, top_n=n)
     lines = [header, "By {0}:".format(kind)]
-    for key, amt in ranked:
-        lines.append("- {0}: {1:.2f} ({2})".format(key, amt, bucket_n[key]))
+    for row in ranked:
+        lines.append(
+            "- {0}: {1:.2f} ({2})".format(row["name"], row["amount"], row["count"])
+        )
     return "\n".join(lines)
 
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from automations import (
+from ledger_jobs import (
     capture_change_counts,
     resolve_python,
     run_automation,

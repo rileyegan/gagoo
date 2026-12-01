@@ -250,11 +250,11 @@ def _use_tui(args) -> bool:
 def main(argv=None) -> int:
     args = parse_args(argv)
     if args.run_automation:
-        from automations import automation_main
+        from ledger_jobs import automation_main
 
         return automation_main(args.run_automation)
     if args.launch_intake:
-        from automations import intake_main
+        from ledger_jobs import intake_main
 
         return intake_main()
     if args.gui:
