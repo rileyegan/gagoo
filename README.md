@@ -97,7 +97,7 @@ python3 index-repo.py
 # Falls back to a gagoo> line prompt if stdin is not a TTY.
 python3 chat.py
 
-# Print the VERSION file (gagoo 0.3.1)
+# Print the VERSION file (gagoo 0.4.0)
 python3 chat.py --version
 
 # Same UI, but enable web search and public URL fetch (query text leaves the machine)
@@ -147,6 +147,39 @@ Gagoo has an in-app **Automations** feature: list, enable/disable, and run regis
 
 Details: `automations.md`. Totals come from datastuff loaders; raw CSVs stay out of the index.
 
+## Ledger
+
+Gagoo answers card and spending questions from datastuff's `statements-amended/ledger.sqlite`. The scripts that rebuild that database stay in datastuff. Gagoo runs them with **its own Python** (the interpreter that launches `chat.py`, usually `.venv/bin/python3`). A gitignored `.gagoo/settings.json` key `ledgerPython` overrides that path. Each refresh checks `import pypdf, textual` first.
+
+`ledger-weekly` (Monday 7:30 a.m.) passes `--capture-benefits` and is the only job that opens issuer websites. `ledger-inbox` files statements and rebuilds the database when a file lands in `statements/inbox`. It never passes `--capture-benefits`. Gagoo does not edit `card-benefits.json` and does not pass `--mark-checked`.
+
+If datastuff's checkout does not have the ledger scripts on disk, gagoo reads them from git branch `riley-november-26-2026` into `.gagoo/ledger-scripts/` without switching that checkout.
+
+Copy `rules/ledger.gak.example` to `rules/ledger.gak` (gitignored). One scheduler: unload datastuff's `make ledger-schedule` job before loading gagoo's weekly plist. Steps are in `contrib/launchd/README.md`.
+
+```bash
+# =============================================================================
+# COMMAND GLOSSARY
+# -----
+# python3  Interpreter. Here: gagoo's Python runs one ledger job or the intake app.
+# cp       Copies a file. Here: installs the standing ledger rule.
+# =============================================================================
+
+# Standing ledger rule. The copy is gitignored.
+cp rules/ledger.gak.example rules/ledger.gak
+
+# File the inbox and rebuild the database. No issuer pages.
+python3 chat.py --run-automation ledger-inbox
+
+# Weekly job, including benefit-page screenshots.
+python3 chat.py --run-automation ledger-weekly
+
+# Open datastuff's statement intake app.
+python3 chat.py --launch-intake
+```
+
+Chat can call `best_card`, `missed_value`, `card_values`, `ledger_status`, and `query_spend` without asking. `refresh_ledger` runs only after you say yes in that turn. Stale cards are added to the checklist `card review`, with the card's benefits URL. Overdue accounts are added to the checklist `statements` as `download <issuer> <product> statement`. Neither list gets a duplicate open item.
+
 ## Tests
 
 Default tests do **not** need Ollama or the network.
@@ -184,10 +217,11 @@ python3 repo_checks.py pii
 ## Privacy
 
 - Inference and the repo index stay on this machine.
-- `statements/` and other gitignored paths are not indexed.
-- This repo does not vendor copies of other checkouts.
+- `statements/`, `statements-amended/`, and other gitignored paths are not indexed. That includes `.gagoo/`, `roots.json`, and `rules/ledger.gak`.
+- This repo does not vendor copies of other checkouts. Benefit-page text from `refresh-report.md` and `statements-amended/benefit-captures/` is never put in a prompt, a tool result, memory, or a notification.
 - `--web`, `--mcp`, and **File > Clone repository…**: query/tool arguments or the git URL can leave the machine.
-- `--serve` is token-auth and refuses `0.0.0.0`. Do not commit `.gagoo/` or `rules/life.gak`.
+- `ledger-weekly` (`--capture-benefits`) is the only ledger job that uses the network. It opens issuer benefit pages. `ledger-inbox` stays offline.
+- `--serve` is token-auth and refuses `0.0.0.0`. Do not commit `.gagoo/`, `rules/life.gak`, or `rules/ledger.gak`.
 - Do not commit `.index/`, `.chats/`, `roots.json`, `mcp.json`, or model weights.
 - The `pii` CI job fails if tracked files look like they contain emails, phone numbers, SSNs, home-directory paths, or secrets.
 
@@ -214,6 +248,11 @@ python3 repo_checks.py pii
 | `repo_checks.py` | CI: `version` and `pii` checks |
 | `rules/*.gak` | Standing markdown; `alwaysApply: true` is required at session start |
 | `rules/life.gak.example` | Copy to gitignored `rules/life.gak` for household flags |
+| `rules/ledger.gak.example` | Copy to gitignored `rules/ledger.gak` for card and ledger rules |
+| `ledger.py` | Read-only ledger tools (totals, counts, card names) |
+| `ledger_jobs.py` | Weekly refresh, inbox filing, checklists, phone and macOS notices |
+| `contrib/launchd/com.gagoo.ledger-weekly.plist.example` | Monday 7:30 a.m. refresh with benefit screenshots |
+| `contrib/launchd/com.gagoo.ledger-inbox.plist.example` | WatchPaths inbox refresh, no screenshots |
 | `session.py` | Shared slash commands and chat turn |
 | `index-repo.py` | Build `.index/` |
 | `roots.example.json` | Sample allowlist |

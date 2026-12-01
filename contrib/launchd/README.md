@@ -32,3 +32,34 @@ launchctl load ~/Library/LaunchAgents/com.gagoo.weekly-money.plist
 ```
 
 On demand: `python3 run-automation.py run weekly-money-report --print`. See `automations.md`.
+
+## Ledger refresh
+
+Gagoo runs the ledger jobs with its own Python (the `.venv` in the plist).
+One scheduler only: if `com.gagoo.ledger-weekly` is loaded, unload datastuff's
+weekly job first. In the datastuff checkout that is `make ledger-schedule`
+and the label `com.datastuff.refresh-ledger`.
+
+```bash
+# =============================================================================
+# COMMAND GLOSSARY
+# -----
+# cp         Copies a file. Here: installs a launchd plist under LaunchAgents.
+# launchctl  macOS job scheduler. Here: loads or unloads one plist.
+# =============================================================================
+
+# Weekly rebuild plus benefit-page screenshots, Monday 7:30 a.m. local.
+# Writes one plist. Nothing runs until launchctl load.
+cp contrib/launchd/com.gagoo.ledger-weekly.plist.example ~/Library/LaunchAgents/com.gagoo.ledger-weekly.plist
+# Edit YOUR_USER in that copy, then:
+launchctl load ~/Library/LaunchAgents/com.gagoo.ledger-weekly.plist
+
+# Inbox drop. WatchPaths starts ledger-inbox, which does not screenshot pages.
+# Gagoo also waits 45 seconds and skips a second run while one is in progress.
+cp contrib/launchd/com.gagoo.ledger-inbox.plist.example ~/Library/LaunchAgents/com.gagoo.ledger-inbox.plist
+launchctl load ~/Library/LaunchAgents/com.gagoo.ledger-inbox.plist
+```
+
+Replace `YOUR_USER` before loading. The inbox folder has to exist. Create it
+in the datastuff checkout (`statements/inbox`). `ledger-weekly` is the only
+job that opens issuer websites.

@@ -20,10 +20,12 @@ from life import (
     TravelStore,
     run_gameday,
 )
-from memory import MEMORY_TOOLS, MemoryStore
-from paths import STATE_DIR
 from accounts import AccountError, AccountRegistry
 from automations import AUTOMATION_TOOLS, AutomationError, AutomationsHub
+from ledger import LEDGER_TOOLS, LEDGER_TOOL_NAMES, LedgerService
+from ledger_jobs import REFRESH_LEDGER_TOOL, run_refresh_from_chat
+from memory import MEMORY_TOOLS, MemoryStore
+from paths import STATE_DIR
 from money_report import load_latest_markdown
 from spend import FINANCE_TOOLS, SpendQuery
 
@@ -79,6 +81,8 @@ def domain_tool_schemas(flags: ToolFlags) -> List[Dict[str, Any]]:
         tools.extend(AUTOMATION_TOOLS)
     if flags.finance:
         tools.extend(FINANCE_TOOLS)
+        tools.extend(LEDGER_TOOLS)
+        tools.append(REFRESH_LEDGER_TOOL)
     if flags.kitchen:
         tools.extend(KITCHEN_TOOLS)
     if flags.calendar:
@@ -102,6 +106,7 @@ class DomainHub:
         state_dir: Optional[Path] = None,
         spend: Optional[SpendQuery] = None,
         gameday_fn: Optional[Callable[..., str]] = None,
+        ledger: Optional[LedgerService] = None,
     ) -> None:
         root = Path(state_dir) if state_dir is not None else STATE_DIR
         self.memory = MemoryStore(root / "memory.json")
@@ -112,6 +117,7 @@ class DomainHub:
         self.health = HealthStore(root / "health.json")
         self.travel = TravelStore(root / "travel.json")
         self.spend = spend if spend is not None else SpendQuery()
+        self.ledger = ledger if ledger is not None else LedgerService()
         self.accounts = AccountRegistry(root / "accounts.json")
         self.reports_dir = root / "reports"
         self.automations = AutomationsHub(
@@ -159,6 +165,10 @@ class DomainHub:
             return "{0}: {1}".format(result.get("id"), result.get("summary"))
         if name == "query_spend":
             return self.spend.run(args)
+        if name in LEDGER_TOOL_NAMES:
+            return self.ledger.run(name, args)
+        if name == "refresh_ledger":
+            return run_refresh_from_chat(args, home=self.home)
         if name == "list_accounts":
             person = str(args.get("person") or "")
             lines = self.accounts.summary_lines()

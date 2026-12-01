@@ -35,6 +35,11 @@ ACCOUNTS_PATH = STATE_DIR / "accounts.json"
 AUTOMATIONS_PATH = STATE_DIR / "automations.json"
 REPORTS_DIR = STATE_DIR / "reports"
 SERVE_TOKEN_PATH = STATE_DIR / "serve-token"
+SETTINGS_PATH = STATE_DIR / "settings.json"
+AUTOMATIONS_LOG = STATE_DIR / "automations.log"
+AUTOMATIONS_STATE = STATE_DIR / "automations.json"
+NOTIFICATIONS_PATH = STATE_DIR / "notifications.json"
+LEDGER_LOCK = STATE_DIR / "ledger-refresh.lock"
 WEB_UI_PATH = REPO_ROOT / "web" / "index.html"
 DEFAULT_SERVE_PORT = 8765
 DEFAULT_SERVE_BIND = "127.0.0.1"
@@ -63,6 +68,7 @@ SKIP_SUFFIXES = {
     ".gguf",
     ".bin",
     ".pyc",
+    ".sqlite",
 }
 MAX_INDEX_FILE_BYTES = 512 * 1024
 MAX_EDITOR_FILE_BYTES = MAX_INDEX_FILE_BYTES
