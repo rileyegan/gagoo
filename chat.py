@@ -249,13 +249,13 @@ def _use_tui(args) -> bool:
 def main(argv=None) -> int:
     args = parse_args(argv)
     if args.run_automation:
-        from automations import run_automation
+        from ledger_jobs import run_automation
 
         result = run_automation(args.run_automation)
         print(result.summary)
         return result.exit_code
     if args.launch_intake:
-        from automations import launch_statement_intake
+        from ledger_jobs import launch_statement_intake
 
         return launch_statement_intake()
     if args.gui:

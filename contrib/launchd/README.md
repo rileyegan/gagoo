@@ -1,5 +1,7 @@
 # gagoo LaunchAgents
 
+## Phone / assistant serve
+
 Copy an example plist, replace `YOUR_USER` with your macOS account name, then load it.
 The examples keep the placeholder so this repo does not contain a home-directory path.
 
@@ -59,3 +61,16 @@ The ledger jobs call datastuff with the interpreter in `.gagoo/settings.json`
 (`datastuff_python`). When that key is empty, gagoo uses
 `/opt/homebrew/bin/python3` if the file exists, then datastuff's
 `.venv/bin/python3`, then `python3`.
+
+## Weekly money report (Automations feature)
+
+Runs the in-app `weekly-money-report` automation every Monday at 09:00
+(`run-automation.py run weekly-money-report`).
+
+```bash
+cp contrib/launchd/com.gagoo.weekly-money.plist.example ~/Library/LaunchAgents/com.gagoo.weekly-money.plist
+# Edit YOUR_USER paths, then:
+launchctl load ~/Library/LaunchAgents/com.gagoo.weekly-money.plist
+```
+
+On demand: `python3 run-automation.py run weekly-money-report --print`. See `automations.md`.

@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import json
-from paths import WEB_UI_PATH
 
+from accounts import AccountRegistry
+from automations import AutomationsHub
+from automations_api import AutomationsApi
+from finance_api import FinanceApi
+from paths import WEB_UI_PATH
 from serve import ServeApp, SessionHub, resolve_bind, token_ok
 from serve import ServeError
+from spend import SpendQuery
 from transcripts import load_messages
 import pytest
 
@@ -96,3 +101,86 @@ def test_serve_notices_need_token(tmp_path):
     data = json.loads(body.decode("utf-8"))
     assert data["notices"][0]["level"] == "attention"
     assert "Exit code 1" in data["notices"][0]["summary"]
+
+
+def test_finance_api_accounts_and_automations(tmp_path):
+    token = "tokentokentokentoken12"
+    headers = {"Authorization": "Bearer {0}".format(token)}
+    accounts = AccountRegistry(tmp_path / "accounts.json")
+    rows = [
+        {
+            "Transaction Date": "01/06/2026",
+            "Description": "LOCAL CAFE",
+            "Amount": "-20.00",
+            "Type": "Sale",
+            "_household_category": "Dining and cafes",
+            "_household_subcategory": "Restaurants and cafes",
+            "_amalgamated": "Local Cafe",
+        }
+    ]
+    auto_hub = AutomationsHub(
+        state_dir=tmp_path,
+        accounts=accounts,
+        spend=SpendQuery(rows_loader=lambda: rows),
+        reports_dir=tmp_path / "reports",
+    )
+    finance = FinanceApi(
+        accounts=accounts,
+        spend=SpendQuery(rows_loader=lambda: rows),
+        reports_dir=tmp_path / "reports",
+        automations=auto_hub,
+    )
+    hub = SessionHub(lambda: _DummySession(), "sys", sessions_dir=tmp_path / "sessions")
+    app = ServeApp(
+        token,
+        hub.ask,
+        "<html/>",
+        finance=finance,
+        automations=AutomationsApi(auto_hub),
+    )
+
+    status, _ctype, body = app.handle(
+        "POST",
+        "/api/accounts",
+        headers,
+        json.dumps(
+            {
+                "person": "riley",
+                "institution": "Chase",
+                "account_kind": "credit_card",
+                "last4": "4321",
+            }
+        ).encode("utf-8"),
+    )
+    assert status == 200
+    account_id = json.loads(body.decode("utf-8"))["account"]["id"]
+
+    status, _ctype, body = app.handle("GET", "/api/automations", headers, b"")
+    assert status == 200
+    autos = json.loads(body.decode("utf-8"))["automations"]
+    assert any(row["id"] == "weekly-money-report" for row in autos)
+
+    status, _ctype, body = app.handle(
+        "POST",
+        "/api/automations/weekly-money-report/run",
+        headers,
+        b"{}",
+    )
+    assert status == 200
+    ran = json.loads(body.decode("utf-8"))
+    assert ran["id"] == "weekly-money-report"
+    assert ran["status"] == "ok"
+
+    status, _ctype, body = app.handle(
+        "GET", "/api/money/weekly-report", headers, b""
+    )
+    assert status == 200
+    data = json.loads(body.decode("utf-8"))
+    assert "report" in data
+
+    status, _ctype, body = app.handle(
+        "DELETE", "/api/accounts/{0}".format(account_id), headers, b""
+    )
+    assert status == 200
+    status, _ctype, body = app.handle("GET", "/api/accounts", {}, b"")
+    assert status == 401

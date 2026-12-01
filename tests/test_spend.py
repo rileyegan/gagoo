@@ -85,10 +85,35 @@ def test_spend_tool_on_dispatcher(tmp_path):
     flags = ToolFlags(repo=False, finance=True)
     names = tool_names(enabled_tools(flags=flags))
     assert "query_spend" in names
+    assert "weekly_money_report" in names
+    assert "attach_account" in names
+    assert "list_accounts" in names
+    assert "list_automations" in names
+    assert "run_automation" in names
     dispatcher = ToolDispatcher(embed_fn=lambda text: [1.0], hub=hub)
+    listed = dispatcher.dispatch("list_automations", {"category": "money"})
+    assert "weekly-money-report" in listed
     out = dispatcher.dispatch(
         "query_spend",
         {"start": "2026-01-01", "end": "2026-01-31", "rollup": "merchant"},
     )
     assert "Local Cafe" in out
     assert "Supermarket" in out
+    linked = dispatcher.dispatch(
+        "attach_account",
+        {
+            "person": "celia",
+            "institution": "Ally",
+            "account_kind": "checking",
+            "last4": "5555",
+        },
+    )
+    assert "Ally" in linked
+    listed = dispatcher.dispatch("list_accounts", {"person": "celia"})
+    assert "Ally" in listed
+    report = dispatcher.dispatch(
+        "run_automation", {"id": "weekly-money-report"}
+    )
+    assert "Weekly money report" in report
+    report2 = dispatcher.dispatch("weekly_money_report", {"mode": "run"})
+    assert "Weekly money report" in report2

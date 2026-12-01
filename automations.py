@@ -1,549 +1,325 @@
-"""Scheduled datastuff ledger jobs.
+"""In-app Automations feature: catalog, enable/disable, run, last-run state.
 
-Each refresh is a subprocess of datastuff's interpreter. gagoo does not import
-those scripts, does not edit card-benefits.json, and does not pass
---mark-checked. Benefit-page files are never read. Notices use exit codes,
-counts, and names that already appear on the card list.
+The weekly household money report is one built-in automation. More jobs can
+register in BUILTIN_AUTOMATIONS without going through Cursor.
 """
 
 from __future__ import annotations
 
-import json
-import os
-import re
-import subprocess
-import sys
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional
 
-from ledger import (
-    CARD_REVIEW_LIST,
-    Ledger,
-    datastuff_root,
-    default_benefits_path,
-    default_db_path,
-    known_card_names,
-    load_benefits,
-)
-from life import HomeStore
-from paths import STATE_DIR
+from paths import AUTOMATIONS_PATH, REPORTS_DIR, STATE_DIR
+from store import JsonStore, StoreError
 
-HOMEBREW_PYTHON = Path("/opt/homebrew/bin/python3")
-INBOX_QUIET_SECONDS = 45
-REFRESH_TIMEOUT_SECONDS = 900
-JOBS = ("ledger-weekly", "ledger-inbox", "card-facts-review", "statement-reminders")
-
-_COUNT_RE = re.compile(r"(\d+) transactions, (\d+) scored purchases")
-_CHANGED_RE = re.compile(r"attention:\s*(.+?):\s*benefits page changed\b")
-_YES_RE = re.compile(r"\byes\b", re.IGNORECASE)
-
-NotifyFn = Callable[[str, str], None]
-SleepFn = Callable[[float], None]
+RunFn = Callable[["AutomationsHub", Dict[str, Any]], Dict[str, Any]]
 
 
-class JobResult:
-    def __init__(self, exit_code: int, level: str, summary: str, notified: bool = True) -> None:
-        self.exit_code = exit_code
-        self.level = level
-        self.summary = summary
-        self.notified = notified
+class AutomationError(RuntimeError):
+    """An automation could not be listed, configured, or run."""
 
 
-def user_said_yes(text: str) -> bool:
-    return _YES_RE.search(text or "") is not None
+@dataclass(frozen=True)
+class AutomationSpec:
+    id: str
+    title: str
+    description: str
+    schedule: str
+    category: str
+    run_fn: RunFn
 
 
-def settings_path(state_dir: Optional[Path] = None) -> Path:
-    root = Path(state_dir) if state_dir is not None else STATE_DIR
-    return root / "settings.json"
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def read_settings(path: Path) -> Dict[str, Any]:
-    if not path.is_file():
-        return {}
+def _run_weekly_money_report(
+    hub: "AutomationsHub", arguments: Dict[str, Any]
+) -> Dict[str, Any]:
+    from accounts import AccountRegistry
+    from money_report import MoneyReportError, run_weekly_money_report
+    from spend import SpendQuery
+
+    accounts = hub.accounts if hub.accounts is not None else AccountRegistry(
+        hub.state_dir / "accounts.json"
+    )
+    spend = hub.spend if hub.spend is not None else SpendQuery()
+    reports_dir = hub.reports_dir if hub.reports_dir is not None else hub.state_dir / "reports"
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        result = run_weekly_money_report(
+            accounts=accounts,
+            spend=spend,
+            directory=reports_dir,
+            top_n=int(arguments.get("top_n") or 8),
+        )
+    except MoneyReportError as exc:
+        raise AutomationError(str(exc)) from exc
+    report = result["report"]
+    summary = "Week {0} to {1}: {2:.2f} across {3} purchase(s).".format(
+        report.get("week_start"),
+        report.get("week_end"),
+        float(report.get("total") or 0),
+        int(report.get("purchase_count") or 0),
+    )
+    return {
+        "summary": summary,
+        "markdown": result["markdown"],
+        "report": report,
+        "paths": result["paths"],
+    }
 
 
-def resolve_datastuff_python(
-    root: Optional[Path] = None,
-    state_dir: Optional[Path] = None,
-    homebrew: Optional[Path] = None,
-) -> str:
-    """Interpreter for datastuff scripts.
-
-    Order: `.gagoo/settings.json` key datastuff_python, then Homebrew Python
-    when that file exists, then datastuff's `.venv`, then `python3`.
-    """
-    configured = str(read_settings(settings_path(state_dir)).get("datastuff_python") or "").strip()
-    if configured:
-        return configured
-    brew = Path(homebrew) if homebrew is not None else HOMEBREW_PYTHON
-    if brew.is_file():
-        return str(brew)
-    if root is not None:
-        venv = Path(root) / ".venv" / "bin" / "python3"
-        if venv.is_file():
-            return str(venv)
-    return "python3"
+BUILTIN_AUTOMATIONS: List[AutomationSpec] = [
+    AutomationSpec(
+        id="weekly-money-report",
+        title="Weekly money report",
+        description=(
+            "Builds the last completed Mon–Sun household spend summary "
+            "(categories, merchants, vs prior week) plus linked-account status. "
+            "Uses local statement aggregates; never stores full card numbers."
+        ),
+        schedule="weekly Monday 09:00",
+        category="money",
+        run_fn=_run_weekly_money_report,
+    ),
+]
 
 
-def refresh_argv(capture: bool = True) -> List[str]:
-    """Argv after the interpreter. Never includes --mark-checked."""
-    argv = ["scripts/refresh-ledger.py"]
-    if capture:
-        argv.append("--capture-benefits")
-    return argv
+LIST_AUTOMATIONS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "list_automations",
+        "description": (
+            "List gagoo in-app automations (id, title, schedule, enabled, last run). "
+            "The weekly money report is one of these."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "description": "Optional filter, e.g. money",
+                },
+            },
+        },
+    },
+}
+
+RUN_AUTOMATION_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "run_automation",
+        "description": (
+            "Run one gagoo automation by id (for example weekly-money-report). "
+            "Prefer this over inventing totals."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Automation id from list_automations",
+                },
+            },
+            "required": ["id"],
+        },
+    },
+}
+
+SET_AUTOMATION_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "set_automation",
+        "description": "Enable or disable a gagoo automation by id.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "enabled": {"type": "boolean"},
+            },
+            "required": ["id", "enabled"],
+        },
+    },
+}
+
+AUTOMATION_TOOLS = [LIST_AUTOMATIONS_TOOL, RUN_AUTOMATION_TOOL, SET_AUTOMATION_TOOL]
 
 
-def intake_argv(root: Path, python: str) -> List[str]:
-    script = Path(root) / "scripts" / "statement-intake-tui.py"
-    return [python, str(script)]
+class AutomationsHub:
+    """Catalog + persisted enable/last-run state for in-app automations."""
 
-
-def plan_runs(arrivals: Sequence[float], window: float) -> List[float]:
-    """One run time per quiet gap. A burst inside `window` seconds is one run."""
-    runs: List[float] = []
-    quiet_until: Optional[float] = None
-    pending = False
-    for raw in sorted(arrivals):
-        try:
-            stamp = float(raw)
-        except (TypeError, ValueError):
-            continue
-        if quiet_until is None or stamp > quiet_until:
-            if pending and quiet_until is not None:
-                runs.append(quiet_until)
-            pending = True
-            quiet_until = stamp + window
-        else:
-            quiet_until = stamp + window
-    if pending and quiet_until is not None:
-        runs.append(quiet_until)
-    return runs
-
-
-def _state_file(state_dir: Path) -> Path:
-    return state_dir / "automations.json"
-
-
-def _log_file(state_dir: Path) -> Path:
-    return state_dir / "automations.log"
-
-
-def _notices_file(state_dir: Path) -> Path:
-    return state_dir / "notices.json"
-
-
-def _read_json(path: Path) -> Dict[str, Any]:
-    if not path.is_file():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _write_json(path: Path, data: Dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    tmp.replace(path)
-
-
-def _update_state(state_dir: Path, mutate: Callable[[Dict[str, Any]], None]) -> Dict[str, Any]:
-    path = _state_file(state_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = path.with_suffix(".lock")
-    handle = open(str(lock_path), "a+")
-    try:
-        try:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        except (ImportError, OSError):
-            pass
-        data = _read_json(path)
-        mutate(data)
-        _write_json(path, data)
-        return data
-    finally:
-        try:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        except (ImportError, OSError):
-            pass
-        handle.close()
-
-
-def _record_job(state_dir: Path, name: str, result: JobResult) -> None:
-    def mutate(data: Dict[str, Any]) -> None:
-        jobs = data.setdefault("jobs", {})
-        previous = jobs.get(name) if isinstance(jobs.get(name), dict) else {}
-        if result.summary.startswith("Debounced.") and previous and not str(previous.get("summary") or "").startswith("Debounced."):
-            return
-        jobs[name] = {
-            "at": _now_text(),
-            "exit_code": result.exit_code,
-            "level": result.level,
-            "summary": result.summary,
+    def __init__(
+        self,
+        state_dir: Optional[Path] = None,
+        path: Optional[Path] = None,
+        accounts: Any = None,
+        spend: Any = None,
+        reports_dir: Optional[Path] = None,
+        specs: Optional[List[AutomationSpec]] = None,
+    ) -> None:
+        self.state_dir = Path(state_dir) if state_dir is not None else STATE_DIR
+        store_path = Path(path) if path is not None else (
+            self.state_dir / "automations.json"
+            if state_dir is not None
+            else AUTOMATIONS_PATH
+        )
+        self.store = JsonStore(store_path, default={"items": {}})
+        self.accounts = accounts
+        self.spend = spend
+        self.reports_dir = (
+            Path(reports_dir)
+            if reports_dir is not None
+            else (self.state_dir / "reports" if state_dir is not None else REPORTS_DIR)
+        )
+        self._specs = {
+            spec.id: spec for spec in (specs if specs is not None else BUILTIN_AUTOMATIONS)
         }
 
-    _update_state(state_dir, mutate)
+    def get_spec(self, automation_id: str) -> AutomationSpec:
+        ident = str(automation_id or "").strip()
+        spec = self._specs.get(ident)
+        if spec is None:
+            raise AutomationError("unknown automation: {0}".format(ident))
+        return spec
 
+    def _item_state(self, automation_id: str) -> Dict[str, Any]:
+        data = self.store.read()
+        items = data.get("items") or {}
+        row = items.get(automation_id) or {}
+        if not isinstance(row, dict):
+            row = {}
+        enabled = row.get("enabled")
+        if enabled is None:
+            enabled = True
+        return {
+            "enabled": bool(enabled),
+            "last_run_at": str(row.get("last_run_at") or ""),
+            "last_status": str(row.get("last_status") or ""),
+            "last_summary": str(row.get("last_summary") or ""),
+        }
 
-def _log(state_dir: Path, name: str, result: JobResult) -> None:
-    path = _log_file(state_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    line = "{0} {1} {2} exit={3} {4}\n".format(
-        _now_text(), name, result.level, result.exit_code, result.summary
-    )
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(line)
+    def _write_item(self, automation_id: str, patch: Dict[str, Any]) -> Dict[str, Any]:
+        updated: Dict[str, Any] = {}
 
+        def mutator(data: Dict[str, Any]) -> None:
+            nonlocal updated
+            items = dict(data.get("items") or {})
+            current = dict(items.get(automation_id) or {})
+            current.update(patch)
+            items[automation_id] = current
+            data["items"] = items
+            updated = current
 
-def _now_text() -> str:
-    return datetime.now().astimezone().isoformat(timespec="seconds")
+        try:
+            self.store.update(mutator)
+        except StoreError as exc:
+            raise AutomationError(str(exc)) from exc
+        return updated
 
-
-def append_notice(state_dir: Path, level: str, summary: str) -> None:
-    path = _notices_file(state_dir)
-    data = _read_json(path)
-    notices = data.get("notices")
-    if not isinstance(notices, list):
-        notices = []
-    notices.append({"at": _now_text(), "level": level, "summary": summary})
-    data["notices"] = notices[-20:]
-    _write_json(path, data)
-
-
-def macos_notify(title: str, body: str) -> None:
-    if sys.platform != "darwin":
-        return
-    script = "display notification {0} with title {1}".format(
-        json.dumps(body), json.dumps(title)
-    )
-    try:
-        subprocess.run(
-            ["osascript", "-e", script],
-            capture_output=True,
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return
-
-
-def push_notice(
-    state_dir: Path,
-    level: str,
-    summary: str,
-    notify: Optional[NotifyFn] = None,
-) -> None:
-    append_notice(state_dir, level, summary)
-    title = "gagoo ledger attention" if level == "attention" else "gagoo ledger"
-    sender = notify if notify is not None else macos_notify
-    sender(title, summary)
-
-
-def _counts(stdout: str) -> Optional[tuple]:
-    match = _COUNT_RE.search(stdout or "")
-    if not match:
-        return None
-    return int(match.group(1)), int(match.group(2))
-
-
-def _changed_known_cards(stdout: str, cards: Sequence[str]) -> List[str]:
-    allowed = set(cards)
-    found: List[str] = []
-    for match in _CHANGED_RE.finditer(stdout or ""):
-        name = match.group(1).strip()
-        if name in allowed and name not in found:
-            found.append(name)
-    return found
-
-
-def build_refresh_summary(
-    exit_code: int,
-    stdout: str,
-    facts: Dict[str, Any],
-    known_cards: Sequence[str],
-) -> JobResult:
-    """Summary from counts and known names. stdout is not copied through."""
-    level = "attention" if exit_code != 0 else "ok"
-    parts: List[str] = []
-    if exit_code != 0:
-        parts.append("Ledger refresh needs attention.")
-    else:
-        parts.append("Ledger refresh finished.")
-    parts.append("Exit code {0}.".format(exit_code))
-    counted = _counts(stdout)
-    if counted is not None:
-        parts.append("{0} transactions, {1} scored purchases.".format(counted[0], counted[1]))
-    stale = [item["card"] for item in facts.get("stale_cards") or [] if item.get("card")]
-    overdue = [item["card"] for item in facts.get("overdue") or [] if item.get("card")]
-    if stale:
-        parts.append("Stale cards: {0}.".format(", ".join(stale)))
-    if overdue:
-        parts.append("Overdue accounts: {0}.".format(", ".join(overdue)))
-    changed = _changed_known_cards(stdout, known_cards)
-    for card in changed:
-        parts.append("Review the screenshot for {0}.".format(card))
-    return JobResult(exit_code if exit_code != 0 else 0, level, " ".join(parts))
-
-
-def run_refresh_subprocess(
-    python: str,
-    root: Path,
-    capture: bool,
-    timeout: int,
-) -> tuple:
-    argv = [python] + refresh_argv(capture=capture)
-    try:
-        proc = subprocess.run(
-            argv,
-            cwd=str(root),
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        return 1, "", ""
-    except OSError:
-        return 1, "", ""
-    return proc.returncode, proc.stdout or "", proc.stderr or ""
-
-
-def checklist_add_once(home: HomeStore, list_name: str, text: str) -> bool:
-    key = (list_name or "").strip()
-    body = (text or "").strip()
-    if not key or not body:
-        return False
-    try:
-        items = list((home.store.read().get("lists") or {}).get(key) or [])
-    except Exception:
-        items = []
-    for item in items:
-        if isinstance(item, dict) and not item.get("done") and str(item.get("text") or "") == body:
-            return False
-    home.add(key, body)
-    return True
-
-
-def review_item_text(card: str, url: str) -> str:
-    if url:
-        return "Review {0} benefits {1}".format(card, url)
-    return "Review {0} benefits".format(card)
-
-
-def statement_item_text(issuer: str, product: str) -> str:
-    return "download {0} {1} statement".format(issuer, product)
-
-
-def apply_card_review(ledger: Ledger, home: HomeStore) -> int:
-    added = 0
-    for item in ledger.status_facts()["stale_cards"]:
-        text = review_item_text(item["card"], item.get("url") or "")
-        if checklist_add_once(home, CARD_REVIEW_LIST, text):
-            added += 1
-    return added
-
-
-def apply_statement_reminders(ledger: Ledger, home: HomeStore) -> int:
-    added = 0
-    for item in ledger.status_facts()["overdue"]:
-        text = statement_item_text(item["issuer"], item["product"])
-        if checklist_add_once(home, CARD_REVIEW_LIST, text):
-            added += 1
-    return added
-
-
-def _ledger_for(state: Dict[str, Any]) -> Ledger:
-    return Ledger(
-        db_path=state.get("db_path"),
-        benefits_path=state.get("benefits_path"),
-        today=state.get("today"),
-    )
-
-
-def _home_for(state_dir: Path) -> HomeStore:
-    return HomeStore(state_dir / "home.json")
-
-
-def inbox_claim(
-    state_dir: Path,
-    now: float,
-    window: float,
-    sleep: SleepFn,
-) -> bool:
-    """True when this caller is the one that should run after the quiet window."""
-    holder = {"gen": 0}
-
-    def mutate(data: Dict[str, Any]) -> None:
-        inbox = data.setdefault("inbox", {})
-        gen = int(inbox.get("generation") or 0) + 1
-        inbox["generation"] = gen
-        arrivals = [float(item) for item in (inbox.get("arrivals") or [])]
-        arrivals.append(float(now))
-        arrivals = [item for item in arrivals if float(now) - item < 86400]
-        inbox["arrivals"] = arrivals
-        holder["gen"] = gen
-
-    _update_state(state_dir, mutate)
-    data = _read_json(_state_file(state_dir))
-    arrivals = (data.get("inbox") or {}).get("arrivals") or []
-    runs = plan_runs(arrivals, window)
-    target = runs[-1] if runs else float(now)
-    delay = max(0.0, float(target) - float(now))
-    if delay:
-        sleep(delay)
-    data = _read_json(_state_file(state_dir))
-    current = int((data.get("inbox") or {}).get("generation") or 0)
-    if current != holder["gen"]:
-        return False
-
-    def clear(data: Dict[str, Any]) -> None:
-        inbox = data.setdefault("inbox", {})
-        inbox["arrivals"] = []
-
-    _update_state(state_dir, clear)
-    return True
-
-
-def _finish(
-    state_dir: Path,
-    name: str,
-    result: JobResult,
-    notify: Optional[NotifyFn],
-    quiet: bool = False,
-) -> JobResult:
-    _record_job(state_dir, name, result)
-    _log(state_dir, name, result)
-    if result.notified and not quiet:
-        push_notice(state_dir, result.level, result.summary, notify=notify)
-    return result
-
-
-def run_automation(
-    name: str,
-    state_dir: Optional[Path] = None,
-    datastuff: Optional[Path] = None,
-    python: Optional[str] = None,
-    now: Optional[float] = None,
-    sleep: Optional[SleepFn] = None,
-    notify: Optional[NotifyFn] = None,
-    window: float = INBOX_QUIET_SECONDS,
-    timeout: int = REFRESH_TIMEOUT_SECONDS,
-    immediate: bool = False,
-    db_path: Optional[Path] = None,
-    benefits_path: Optional[Path] = None,
-    today: Optional[Any] = None,
-) -> JobResult:
-    root_state = Path(state_dir) if state_dir is not None else STATE_DIR
-    root_state.mkdir(parents=True, exist_ok=True)
-    job = (name or "").strip()
-    if job not in JOBS:
-        result = JobResult(2, "attention", "Unknown automation: {0}.".format(job or "(blank)"))
-        return _finish(root_state, job or "unknown", result, notify)
-
-    if job == "ledger-inbox" and not immediate:
-        stamp = float(now if now is not None else datetime.now().timestamp())
-        sleeper = sleep if sleep is not None else _real_sleep
-        if not inbox_claim(root_state, stamp, window, sleeper):
-            result = JobResult(
-                0,
-                "ok",
-                "Debounced. One refresh will run after the drop settles.",
-                notified=False,
+    def list_automations(self, category: str = "") -> List[Dict[str, Any]]:
+        want = category.strip().lower()
+        rows: List[Dict[str, Any]] = []
+        for spec in sorted(self._specs.values(), key=lambda item: item.id):
+            if want and spec.category.lower() != want:
+                continue
+            state = self._item_state(spec.id)
+            rows.append(
+                {
+                    "id": spec.id,
+                    "title": spec.title,
+                    "description": spec.description,
+                    "schedule": spec.schedule,
+                    "category": spec.category,
+                    "enabled": state["enabled"],
+                    "last_run_at": state["last_run_at"],
+                    "last_status": state["last_status"],
+                    "last_summary": state["last_summary"],
+                }
             )
-            return _finish(root_state, job, result, notify, quiet=True)
+        return rows
 
-    context = {
-        "db_path": db_path if db_path is not None else default_db_path(),
-        "benefits_path": benefits_path if benefits_path is not None else default_benefits_path(),
-        "today": today,
-    }
-    if job in ("ledger-weekly", "ledger-inbox"):
-        return _run_refresh(job, root_state, datastuff, python, timeout, notify, context)
-    ledger = _ledger_for(context)
-    home = _home_for(root_state)
-    if job == "card-facts-review":
-        added = apply_card_review(ledger, home)
-        stale = [item["card"] for item in ledger.status_facts()["stale_cards"]]
-        summary = "Stale cards: {0}. Checklist items added: {1}.".format(len(stale), added)
-        if stale:
-            summary = "{0} {1}.".format(summary, ", ".join(stale))
-        result = JobResult(0, "ok", summary)
-        return _finish(root_state, job, result, notify)
-    added = apply_statement_reminders(ledger, home) if ledger.resolved_db() and Path(ledger.resolved_db()).is_file() else 0
-    overdue = [item["card"] for item in ledger.status_facts()["overdue"]]
-    summary = "Overdue accounts: {0}. Checklist items added: {1}.".format(len(overdue), added)
-    if overdue:
-        summary = "{0} {1}.".format(summary, ", ".join(overdue))
-    result = JobResult(0, "ok", summary)
-    return _finish(root_state, job, result, notify)
+    def set_enabled(self, automation_id: str, enabled: bool) -> Dict[str, Any]:
+        self.get_spec(automation_id)
+        self._write_item(automation_id, {"enabled": bool(enabled)})
+        for row in self.list_automations():
+            if row["id"] == automation_id:
+                return row
+        raise AutomationError("unknown automation: {0}".format(automation_id))
 
+    def run(
+        self,
+        automation_id: str,
+        arguments: Optional[Dict[str, Any]] = None,
+        *,
+        force: bool = True,
+    ) -> Dict[str, Any]:
+        spec = self.get_spec(automation_id)
+        state = self._item_state(spec.id)
+        if not force and not state["enabled"]:
+            raise AutomationError(
+                "automation {0} is disabled; enable it or pass force".format(spec.id)
+            )
+        started = _now()
+        try:
+            payload = spec.run_fn(self, arguments or {})
+            summary = str(payload.get("summary") or "ok")
+            self._write_item(
+                spec.id,
+                {
+                    "last_run_at": started,
+                    "last_status": "ok",
+                    "last_summary": summary[:500],
+                },
+            )
+            return {
+                "id": spec.id,
+                "title": spec.title,
+                "status": "ok",
+                "ran_at": started,
+                "summary": summary,
+                "result": payload,
+            }
+        except Exception as exc:
+            self._write_item(
+                spec.id,
+                {
+                    "last_run_at": started,
+                    "last_status": "error",
+                    "last_summary": str(exc)[:500],
+                },
+            )
+            if isinstance(exc, AutomationError):
+                raise
+            raise AutomationError(str(exc)) from exc
 
-def _real_sleep(seconds: float) -> None:
-    import time
+    def run_due(self) -> List[Dict[str, Any]]:
+        """Run every enabled automation (used by the schedule runner)."""
+        results: List[Dict[str, Any]] = []
+        for row in self.list_automations():
+            if not row.get("enabled"):
+                continue
+            results.append(self.run(str(row["id"]), force=True))
+        return results
 
-    time.sleep(seconds)
-
-
-def _run_refresh(
-    job: str,
-    state_dir: Path,
-    datastuff: Optional[Path],
-    python: Optional[str],
-    timeout: int,
-    notify: Optional[NotifyFn],
-    context: Dict[str, Any],
-) -> JobResult:
-    root = Path(datastuff) if datastuff is not None else datastuff_root()
-    if root is None or not (root / "scripts" / "refresh-ledger.py").is_file():
-        result = JobResult(1, "attention", "Ledger refresh needs attention. Exit code 1. datastuff refresh script is missing.")
-        return _finish(state_dir, job, result, notify)
-    interpreter = python or resolve_datastuff_python(root, state_dir)
-    code, stdout, _stderr = run_refresh_subprocess(interpreter, root, True, timeout)
-    benefits = load_benefits(context.get("benefits_path"))
-    cards = known_card_names(benefits)
-    ledger = _ledger_for(context)
-    facts = ledger.status_facts() if ledger.resolved_db() and Path(ledger.resolved_db()).is_file() else {
-        "stale_cards": [],
-        "overdue": [],
-    }
-    # A timed-out or failed rebuild still updates checklists from the database
-    # that is already on disk. The script's own stdout is not stored.
-    if facts["stale_cards"] or facts["overdue"] or (ledger.resolved_db() and Path(ledger.resolved_db()).is_file()):
-        home = _home_for(state_dir)
-        apply_card_review(ledger, home)
-        apply_statement_reminders(ledger, home)
-    result = build_refresh_summary(code, stdout, facts, cards)
-    return _finish(state_dir, job, result, notify)
-
-
-def launch_statement_intake(
-    datastuff: Optional[Path] = None,
-    python: Optional[str] = None,
-    state_dir: Optional[Path] = None,
-    exec_fn: Optional[Callable[[str, List[str]], None]] = None,
-) -> int:
-    root = Path(datastuff) if datastuff is not None else datastuff_root()
-    if root is None:
-        print("datastuff checkout is missing.", file=sys.stderr)
-        return 1
-    interpreter = python or resolve_datastuff_python(root, state_dir)
-    script = root / "scripts" / "statement-intake-tui.py"
-    if not script.is_file():
-        print("statement intake app is missing.", file=sys.stderr)
-        return 1
-    argv = intake_argv(root, interpreter)
-    launcher = exec_fn if exec_fn is not None else os.execv
-    launcher(interpreter, argv)
-    return 0
+    def format_list(self, category: str = "") -> str:
+        rows = self.list_automations(category=category)
+        if not rows:
+            return "No automations registered."
+        lines = ["Gagoo automations:"]
+        for row in rows:
+            enabled = "on" if row.get("enabled") else "off"
+            last = row.get("last_run_at") or "never"
+            lines.append(
+                "- {0} [{1}] ({2}, {3}) last={4}".format(
+                    row.get("id"),
+                    enabled,
+                    row.get("schedule"),
+                    row.get("category"),
+                    last,
+                )
+            )
+            if row.get("last_summary"):
+                lines.append("  {0}".format(row.get("last_summary")))
+        return "\n".join(lines)
