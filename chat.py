@@ -121,7 +121,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--finance",
         action="store_true",
-        help="Enable query_spend (reads local datastuff statement exports)",
+        help="Enable ledger tools and query_spend (local datastuff ledger)",
     )
     parser.add_argument(
         "--kitchen",
@@ -147,12 +147,13 @@ def parse_args(argv=None):
     parser.add_argument(
         "--run-automation",
         default="",
-        help="Run one ledger job and exit: ledger-weekly, ledger-inbox, card-facts-review, statement-reminders",
+        metavar="NAME",
+        help="Run one ledger automation and exit (ledger-weekly, ledger-inbox, card-facts-review, statement-reminders)",
     )
     parser.add_argument(
         "--launch-intake",
         action="store_true",
-        help="Open datastuff's statement intake app and exit",
+        help="Open the datastuff statement intake app with gagoo's Python and exit",
     )
     return parser.parse_args(argv)
 
@@ -249,15 +250,13 @@ def _use_tui(args) -> bool:
 def main(argv=None) -> int:
     args = parse_args(argv)
     if args.run_automation:
-        from ledger_jobs import run_automation
+        from ledger_jobs import automation_main
 
-        result = run_automation(args.run_automation)
-        print(result.summary)
-        return result.exit_code
+        return automation_main(args.run_automation)
     if args.launch_intake:
-        from ledger_jobs import launch_statement_intake
+        from ledger_jobs import intake_main
 
-        return launch_statement_intake()
+        return intake_main()
     if args.gui:
         from gagoo import ensure_tk_python
 

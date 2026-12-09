@@ -7,9 +7,10 @@ import json
 import secrets
 import subprocess
 import threading
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from automations_api import AutomationsApi
@@ -17,7 +18,7 @@ from finance_api import FinanceApi
 from paths import (
     DEFAULT_SERVE_BIND,
     DEFAULT_SERVE_PORT,
-    NOTICES_PATH,
+    NOTIFICATIONS_PATH,
     SERVE_TOKEN_PATH,
     SESSIONS_DIR,
     WEB_UI_PATH,
@@ -139,31 +140,36 @@ class SessionHub:
             return reply
 
 
-def load_notices(path: Optional[Path] = None) -> Dict[str, Any]:
-    notice_path = Path(path) if path is not None else NOTICES_PATH
-    if not notice_path.is_file():
-        return {"notices": []}
+def load_notifications(path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    target = Path(path) if path is not None else NOTIFICATIONS_PATH
+    if not target.is_file():
+        return []
     try:
-        data = json.loads(notice_path.read_text(encoding="utf-8"))
+        data = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return {"notices": []}
-    if not isinstance(data, dict):
-        return {"notices": []}
-    notices = data.get("notices")
-    if not isinstance(notices, list):
-        return {"notices": []}
-    clean = []
-    for item in notices[-20:]:
-        if not isinstance(item, dict):
-            continue
-        clean.append(
-            {
-                "at": str(item.get("at") or ""),
-                "level": str(item.get("level") or ""),
-                "summary": str(item.get("summary") or ""),
-            }
-        )
-    return {"notices": clean}
+        return []
+    items = data.get("notifications") if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict)]
+
+
+def append_notification(path: Path, summary: str, level: str) -> None:
+    """Store a short phone notice. Callers must pass counts and names only."""
+    items = load_notifications(path)
+    clean = " ".join(str(summary or "").split())[:500]
+    items.append(
+        {
+            "summary": clean,
+            "level": level if level in ("ok", "attention") else "ok",
+            "at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+        }
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"notifications": items[-50:]}, indent=2) + "\n",
+        encoding="utf-8",
+    )
 
 
 class ServeApp:
@@ -172,14 +178,16 @@ class ServeApp:
         token: str,
         ask: AskFn,
         ui_html: str,
-        notices_path: Optional[Path] = None,
+        notifications_path: Optional[Path] = None,
         finance: Optional[FinanceApi] = None,
         automations: Optional[AutomationsApi] = None,
     ) -> None:
         self.token = token
         self.ask = ask
         self.ui_html = ui_html
-        self.notices_path = notices_path
+        self.notifications_path = (
+            Path(notifications_path) if notifications_path is not None else NOTIFICATIONS_PATH
+        )
         self.finance = finance if finance is not None else FinanceApi()
         self.automations = (
             automations if automations is not None else AutomationsApi()
@@ -214,11 +222,31 @@ class ServeApp:
             )
         if method == "GET" and route == "/api/health":
             return 200, "application/json", b'{"ok":true}'
-        if method == "GET" and route == "/api/notices":
+        if route == "/api/notifications" and method == "GET":
             if not token_ok(self.token, headers):
                 return 401, "application/json", b'{"error":"unauthorized"}'
-            payload = json.dumps(load_notices(self.notices_path)).encode("utf-8")
+            payload = json.dumps(
+                {"notifications": load_notifications(self.notifications_path)}
+            ).encode("utf-8")
             return 200, "application/json; charset=utf-8", payload
+        if route == "/api/notify" and method == "POST":
+            if not token_ok(self.token, headers):
+                return 401, "application/json", b'{"error":"unauthorized"}'
+            try:
+                note = json.loads(body.decode("utf-8") or "{}")
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                return 400, "application/json", b'{"error":"invalid json"}'
+            if not isinstance(note, dict):
+                return 400, "application/json", b'{"error":"invalid json"}'
+            summary = str(note.get("summary") or "").strip()
+            if not summary:
+                return 400, "application/json", b'{"error":"summary is empty"}'
+            append_notification(
+                self.notifications_path,
+                summary,
+                str(note.get("level") or "ok"),
+            )
+            return 200, "application/json", b'{"ok":true}'
         if route.startswith("/api/automations"):
             if not token_ok(self.token, headers):
                 return 401, "application/json", b'{"error":"unauthorized"}'

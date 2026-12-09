@@ -20,11 +20,12 @@ from life import (
     TravelStore,
     run_gameday,
 )
-from ledger import LEDGER_TOOLS, Ledger
-from memory import MEMORY_TOOLS, MemoryStore
-from paths import STATE_DIR
 from accounts import AccountError, AccountRegistry
 from automations import AUTOMATION_TOOLS, AutomationError, AutomationsHub
+from ledger import LEDGER_TOOLS, LEDGER_TOOL_NAMES, LedgerService
+from ledger_jobs import REFRESH_LEDGER_TOOL, run_refresh_from_chat
+from memory import MEMORY_TOOLS, MemoryStore
+from paths import STATE_DIR
 from money_report import load_latest_markdown
 from spend import FINANCE_TOOLS, SpendQuery
 
@@ -81,6 +82,7 @@ def domain_tool_schemas(flags: ToolFlags) -> List[Dict[str, Any]]:
     if flags.finance:
         tools.extend(FINANCE_TOOLS)
         tools.extend(LEDGER_TOOLS)
+        tools.append(REFRESH_LEDGER_TOOL)
     if flags.kitchen:
         tools.extend(KITCHEN_TOOLS)
     if flags.calendar:
@@ -104,11 +106,9 @@ class DomainHub:
         state_dir: Optional[Path] = None,
         spend: Optional[SpendQuery] = None,
         gameday_fn: Optional[Callable[..., str]] = None,
-        ledger: Optional[Ledger] = None,
+        ledger: Optional[LedgerService] = None,
     ) -> None:
         root = Path(state_dir) if state_dir is not None else STATE_DIR
-        self.state_dir = root
-        self.user_text = ""
         self.memory = MemoryStore(root / "memory.json")
         self.kitchen = KitchenStore(root / "kitchen.json")
         self.calendar = CalendarStore(root / "calendar.json")
@@ -117,7 +117,7 @@ class DomainHub:
         self.health = HealthStore(root / "health.json")
         self.travel = TravelStore(root / "travel.json")
         self.spend = spend if spend is not None else SpendQuery()
-        self.ledger = ledger if ledger is not None else Ledger()
+        self.ledger = ledger if ledger is not None else LedgerService()
         self.accounts = AccountRegistry(root / "accounts.json")
         self.reports_dir = root / "reports"
         self.automations = AutomationsHub(
@@ -165,19 +165,10 @@ class DomainHub:
             return "{0}: {1}".format(result.get("id"), result.get("summary"))
         if name == "query_spend":
             return self.spend.run(args)
-        if name == "best_card":
-            return self.ledger.best_card(
-                str(args.get("category") or ""),
-                str(args.get("merchant") or ""),
-            )
-        if name == "missed_value":
-            return self.ledger.missed_value(str(args.get("period") or ""))
-        if name == "card_values":
-            return self.ledger.card_values(str(args.get("year") or ""))
-        if name == "ledger_status":
-            return self.ledger.ledger_status()
+        if name in LEDGER_TOOL_NAMES:
+            return self.ledger.run(name, args)
         if name == "refresh_ledger":
-            return self._refresh_ledger()
+            return run_refresh_from_chat(args, home=self.home)
         if name == "list_accounts":
             person = str(args.get("person") or "")
             lines = self.accounts.summary_lines()
@@ -295,18 +286,3 @@ class DomainHub:
         if name == "travel_pref":
             return self.travel.pref(str(args.get("key") or ""), str(args.get("value") or ""))
         return None
-
-    def _refresh_ledger(self) -> str:
-        from ledger_jobs import run_automation, user_said_yes
-
-        if not user_said_yes(self.user_text):
-            return "refresh_ledger: say yes in this message to run the refresh."
-        result = run_automation(
-            "ledger-inbox",
-            state_dir=self.state_dir,
-            immediate=True,
-            db_path=self.ledger.db_path,
-            benefits_path=self.ledger.benefits_path,
-            today=self.ledger.today,
-        )
-        return result.summary

@@ -57,6 +57,12 @@
       margin-top: 12px;
       width: 100%;
     }
+    #notes {
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin: 0 0 8px;
+      white-space: pre-wrap;
+    }
     #log {
       flex: 1;
       overflow-y: auto;
@@ -71,16 +77,6 @@
     #composer { display: flex; gap: 8px; margin-top: 10px; }
     #composer textarea { flex: 1; min-height: 48px; resize: none; }
     #composer button { width: auto; margin: 0; padding: 12px 18px; }
-    #notices { margin: 0 0 8px; }
-    .notice {
-      margin: 0 0 6px;
-      padding: 8px 10px;
-      border-radius: 10px;
-      background: #1a1a1a;
-      color: var(--text);
-      font-size: 0.9rem;
-    }
-    .notice.attention { color: #ffb4b4; }
   </style>
 </head>
 <body>
@@ -92,7 +88,7 @@
     <button type="button" id="save-token">Continue</button>
   </section>
   <section id="app">
-    <div id="notices" aria-live="polite"></div>
+    <div id="notes" aria-live="polite"></div>
     <div id="log" aria-live="polite"></div>
     <form id="composer">
       <textarea id="q" rows="2" placeholder="Ask gagoo…" enterkeyhint="send"></textarea>
@@ -123,32 +119,29 @@
       app.classList.toggle("on", !!token);
       if (token) {
         q.focus();
-        loadNotices();
+        refreshNotes();
       }
     }
 
-    async function loadNotices() {
+    async function refreshNotes() {
       const token = localStorage.getItem(TOKEN_KEY) || "";
-      const box = document.getElementById("notices");
+      const notes = document.getElementById("notes");
       if (!token) {
-        box.textContent = "";
+        notes.textContent = "";
         return;
       }
       try {
-        const res = await fetch("/api/notices", {
+        const res = await fetch("/api/notifications", {
           headers: { "Authorization": "Bearer " + token }
         });
         if (!res.ok) return;
         const data = await res.json();
-        box.textContent = "";
-        (data.notices || []).slice(-5).reverse().forEach(function (item) {
-          const p = document.createElement("p");
-          p.className = "notice " + (item.level || "ok");
-          p.textContent = item.summary || "";
-          box.appendChild(p);
-        });
+        const items = (data.notifications || []).slice(-3);
+        notes.textContent = items.map(function (item) {
+          return item.summary || "";
+        }).join("\n");
       } catch (err) {
-        return;
+        notes.textContent = "";
       }
     }
 
@@ -206,7 +199,7 @@
     });
 
     show();
-    setInterval(loadNotices, 30000);
+    setInterval(refreshNotes, 15000);
   </script>
 </body>
 </html>

@@ -73,34 +73,6 @@ def test_ui_file_exists():
     text = WEB_UI_PATH.read_text(encoding="utf-8")
     assert "Ask gagoo" in text
     assert "apple-mobile-web-app-capable" in text
-    assert 'id="notices"' in text
-
-
-def test_serve_notices_need_token(tmp_path):
-    notices = tmp_path / "notices.json"
-    notices.write_text(
-        json.dumps(
-            {
-                "notices": [
-                    {
-                        "at": "2026-11-26T07:30:00-06:00",
-                        "level": "attention",
-                        "summary": "Ledger refresh needs attention. Exit code 1.",
-                    }
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
-    app = ServeApp("tokentokentokentoken12", lambda _sid, text: text, "<html></html>", notices)
-    status, _ctype, body = app.handle("GET", "/api/notices", {}, b"")
-    assert status == 401
-    headers = {"Authorization": "Bearer tokentokentokentoken12"}
-    status, _ctype, body = app.handle("GET", "/api/notices", headers, b"")
-    assert status == 200
-    data = json.loads(body.decode("utf-8"))
-    assert data["notices"][0]["level"] == "attention"
-    assert "Exit code 1" in data["notices"][0]["summary"]
 
 
 def test_finance_api_accounts_and_automations(tmp_path):

@@ -5,10 +5,9 @@ finance: true
 
 # Ledger
 
-Copy this file to `rules/ledger.gak` (gitignored) and edit it there. Do not
-put account numbers in the copy.
+Copy this file to `rules/ledger.gak` (gitignored) and leave the copy untracked.
 
-- Call `best_card` before recommending a card for a category or a merchant.
-- Point values are assumptions. When you state cents per point, cite `card_point_values`.
-- You have not read statement files. `query_spend`, `best_card`, `missed_value`, `card_values`, and `ledger_status` return totals, counts, and card names.
-- Do not tell the user a refresh ran unless `refresh_ledger` returned after they said yes in that message.
+- Call best_card before recommending a card. Pass a category or a merchant.
+- Point values are assumptions. Cite card_point_values from card_values.
+- Never claim to have read statements. The tools return totals, counts, and card names.
+- refresh_ledger runs only after an explicit yes in that chat turn. It does not edit card facts.

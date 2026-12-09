@@ -17,6 +17,10 @@ mcp.json
 rules/life.gak
 rules/ledger.gak
 
+# Statement trees, if one is ever created inside this checkout
+statements/
+statements-amended/
+
 # Python
 __pycache__/
 *.py[cod]

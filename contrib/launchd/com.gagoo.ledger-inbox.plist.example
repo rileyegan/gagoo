@@ -18,7 +18,7 @@
     <string>/Users/YOUR_USER/src/GitHub/datastuff/statements/inbox</string>
   </array>
   <key>ThrottleInterval</key>
-  <integer>45</integer>
+  <integer>30</integer>
   <key>StandardOutPath</key>
   <string>/tmp/gagoo-ledger-inbox.log</string>
   <key>StandardErrorPath</key>
