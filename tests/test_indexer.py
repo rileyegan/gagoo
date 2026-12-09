@@ -21,10 +21,18 @@ def test_index_skips_gitignored_statements(roots_file, mini_repo):
     paths = [c["path"] for c in index["chunks"]]
     assert any(p.endswith("note.md") for p in paths)
     assert not index_contains_path_fragment(index, "statements")
+    assert not index_contains_path_fragment(index, "statements-amended")
     assert not index_contains_path_fragment(index, "secret.csv")
+    assert not index_contains_path_fragment(index, ".gagoo")
+    assert not index_contains_path_fragment(index, "roots.json")
+    assert not index_contains_path_fragment(index, "ledger.gak")
     blob = " ".join(c["text"] for c in index["chunks"])
     assert "pipeline-widget-42" in blob
     assert "ACCOUNT-999-SHOULD-NOT-INDEX" not in blob
+    assert "PAGE-TEXT-SHOULD-NOT-INDEX" not in blob
+    assert "GAGOO-STATE-SHOULD-NOT-INDEX" not in blob
+    assert "ROOTS-JSON-SHOULD-NOT-INDEX" not in blob
+    assert "LEDGER-GAK-SHOULD-NOT-INDEX" not in blob
     assert not index_contains_path_fragment(index, "loose.gak")
     assert "loose-gak-must-not-load" not in blob
 

@@ -1,1 +1,6 @@
 statements/
+statements-amended/
+.gagoo/
+roots.json
+rules/ledger.gak
+
