@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -35,7 +36,9 @@ def test_fetch_rejects_file_scheme():
 
 def test_fetch_returns_body_with_injected_opener():
     def opener(req, timeout=None):
-        assert "api.weather.gov" in req.full_url
+        # Compare the parsed host, not a substring: "api.weather.gov" could also
+        # appear in the path or query of an address on some other host.
+        assert urlsplit(req.full_url).hostname == "api.weather.gov"
         return _FakeResponse(b'{"forecast":"ok"}')
 
     text = fetch_url(
