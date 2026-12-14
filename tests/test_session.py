@@ -77,7 +77,8 @@ def test_without_clickable_urls_strips_http_links():
     cleaned = without_clickable_urls(text)
     assert "http" not in cleaned.lower()
     assert "NWS" in cleaned
-    assert "forecast.weather.gov" in cleaned
+    # The markdown link keeps its label; the bare link keeps only its host name.
+    assert cleaned == "Source: NWS\nAlso forecast.weather.gov"
 
 
 def test_status_line_mentions_web_and_tools():

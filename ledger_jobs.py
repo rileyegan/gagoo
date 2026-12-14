@@ -289,6 +289,8 @@ def _post_serve(summary: str, level: str, token: str, port: int) -> bool:
         method="POST",
     )
     try:
+        # The address is fixed to http://127.0.0.1 above; only the port number varies.
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
         with urllib.request.urlopen(req, timeout=3) as resp:
             return 200 <= int(getattr(resp, "status", 0) or 0) < 300
     except (OSError, urllib.error.URLError, ValueError):

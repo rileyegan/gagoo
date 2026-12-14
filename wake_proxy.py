@@ -7,6 +7,7 @@ import socket
 import time
 from typing import Optional
 from urllib.error import URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from serve import ServeApp, ServeError, make_handler, resolve_bind, run_server
@@ -64,8 +65,21 @@ def wait_http(url: str, timeout: float = 45.0, opener=None) -> None:
     raise WakeError("upstream did not become ready: {0}".format(last))
 
 
+def require_http_url(url: str) -> str:
+    """Return url when it is an http(s) address with a host; raise WakeError otherwise.
+
+    urlopen also understands file:// and other schemes. The upstream address comes
+    from the command line, so anything that is not plain HTTP is refused up front.
+    """
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise WakeError("upstream must be an http:// or https:// address")
+    return url
+
+
 def proxy_ask(upstream: str, token: str):
     """Return an ask(session_id, message) that POSTs to an already-up gagoo serve."""
+    upstream = require_http_url(upstream)
 
     def ask(session_id: str, message: str) -> str:
         import json
@@ -83,6 +97,8 @@ def proxy_ask(upstream: str, token: str):
             },
             method="POST",
         )
+        # `upstream` was checked by require_http_url() when this function was built.
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
         with urlopen(req, timeout=180) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
         if not isinstance(payload, dict):
@@ -119,6 +135,7 @@ def main(argv=None) -> int:
     from serve import load_ui_html
 
     args = parse_args(argv)
+    require_http_url(args.upstream)  # refuse a bad address before waking the Mac
     send_magic_packet(args.mac, broadcast=args.broadcast)
     health = args.upstream.rstrip("/") + "/api/health"
     wait_http(health, timeout=args.wait)
