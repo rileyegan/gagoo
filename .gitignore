@@ -29,6 +29,12 @@ __pycache__/
 venv/
 *.egg-info/
 
+# PyInstaller output. Rebuild locally; ship a .dmg as a GitHub Release
+# asset if it needs to be downloaded. QtWebEngineCore alone is over GitHub's
+# 100MB git blob limit.
+build/
+dist/
+
 .DS_Store
 .env
 .env.*
