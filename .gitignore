@@ -29,6 +29,11 @@ __pycache__/
 venv/
 *.egg-info/
 
+# PyInstaller desktop bundle (local only; includes Qt binaries over GitHub's 100MB limit)
+build/
+dist/
+packaging/
+
 .DS_Store
 .env
 .env.*
