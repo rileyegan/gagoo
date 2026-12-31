@@ -67,6 +67,9 @@ def ensure_tk_python() -> None:
             continue
         os.environ[_REEXEC_ENV] = "1"
         os.environ.setdefault("TK_SILENCE_DEPRECATION", "1")
+        # Restarts this same script with the arguments it was started with. `exe`
+        # comes from the two fixed paths in tk_python_candidates(), and no shell is involved.
+        # nosemgrep: python.lang.security.audit.dangerous-os-exec-tainted-env-args.dangerous-os-exec-tainted-env-args
         os.execv(exe, [exe, script] + sys.argv[1:])
 
 

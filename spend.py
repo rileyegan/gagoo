@@ -570,6 +570,9 @@ def query_spend_db(db_path: Path, arguments: Dict[str, Any], today: Optional[dat
                     " LIKE ? ESCAPE '\\')"
                 )
                 params.extend([pattern, pattern, pattern])
+            # cat_sql is one of two fixed strings built above. Every value the
+            # caller supplies is bound through a ? placeholder.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             found = conn.execute(
                 """
                 SELECT household_category, household_subcategory,
@@ -591,6 +594,8 @@ def query_spend_db(db_path: Path, arguments: Dict[str, Any], today: Optional[dat
                 )
                 for row in found
             ]
+            # Same fixed cat_sql as above; values are bound through ? placeholders.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             total_row = conn.execute(
                 """
                 SELECT ROUND(SUM(spend), 2), SUM(purchases)
@@ -631,6 +636,9 @@ def query_spend_db(db_path: Path, arguments: Dict[str, Any], today: Optional[dat
                     "THEN household_category || ' · ' || household_subcategory "
                     "ELSE ifnull(household_category, 'Uncategorized') END"
                 )
+            # key_sql and every entry in `where` are fixed strings chosen above by
+            # rollup kind. Dates, category, and merchant are bound through ? placeholders.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             found = conn.execute(
                 """
                 SELECT {key} AS bucket, ROUND(SUM(spend), 2) AS spend, COUNT(*) AS purchases
@@ -646,6 +654,8 @@ def query_spend_db(db_path: Path, arguments: Dict[str, Any], today: Optional[dat
                 (str(row[0] or "Uncategorized"), float(row[1] or 0), int(row[2] or 0))
                 for row in found
             ]
+            # Same fixed `where` entries as above; values are bound through ? placeholders.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             total_row = conn.execute(
                 "SELECT ROUND(SUM(spend), 2), COUNT(*) FROM purchases WHERE {0}".format(
                     " AND ".join(where)
